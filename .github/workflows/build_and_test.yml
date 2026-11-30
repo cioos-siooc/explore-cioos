@@ -6,8 +6,8 @@ on:
     branches:
       - main
       - "development*"
-  # The visual (screenshot) suite's trigger; a published release runs this
-  # whole workflow unconditionally (no `paths:` filter on `release` events).
+  # A published release runs this whole workflow unconditionally (no `paths:`
+  # filter on `release` events).
   release:
     types: [published]
   workflow_dispatch:
@@ -164,10 +164,10 @@ jobs:
       # image so fonts/Chromium match the baselines even though this job runs on
       # the runner (to drive `docker compose`).
       #
-      # Release-only, not every push/PR: a UI being reworked makes baselines
-      # stale on purpose, and deploy.yml watches this workflow.
+      # Only what can reach production (main, its PRs, releases): on
+      # development branches a UI being reworked makes baselines stale on purpose.
       - name: Run the visual regression suite
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || github.ref == 'refs/heads/main' || github.base_ref == 'main'
         working-directory: frontend
         run: npm run test:visual
 

@@ -7,8 +7,7 @@ name: Deploy
 # Staging runs on the Juno host cioos-co-dev-explore (served at
 # beta.explore.cioos.ca for now) and always keeps its volumes: reset the
 # database by hand (README → Deployment). Each deploy waits for the
-# Integration Tests of its push or release (a release's include visual
-# regression).
+# Integration Tests of its push or release (both include visual regression).
 on:
   push:
     branches: [main]
