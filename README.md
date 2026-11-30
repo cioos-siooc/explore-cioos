@@ -266,8 +266,8 @@ exactly one deploy job runs. A tag other than these is rejected:
 | `vX.Y.Z` tag | full release | production | `main`, with a successful staging deployment of the same commit |
 
 Before any deploy, `release` waits for the Integration Tests of the same push or
-release to pass; a release's run also includes visual regression. A release must
-be a full release, not a draft or prerelease; prereleases deploy nothing.
+release to pass. Visual regression runs on PRs to `main`, pushes to `main` and
+releases. A release must be a full release, not a draft or prerelease; prereleases deploy nothing.
 Production's extra gate reads GitHub's deployment records: the
 `vX.Y.Z` commit must have been deployed to staging successfully by its push to
 `main`.

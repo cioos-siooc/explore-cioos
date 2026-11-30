@@ -27,6 +27,13 @@ test.describe("keyboard", () => {
   }) => {
     await openApp(page);
     await page.getByTestId("topbar-coverage-button").click();
+    // react-aria's dialog refocuses itself 500ms after taking focus (an iOS
+    // VoiceOver workaround) if focus is then on it or the body, which it
+    // briefly is while the menu hands focus back.
+    await expect(
+      page.getByTestId("coverage-modal").locator('[role="dialog"]'),
+    ).toBeFocused();
+    await page.waitForTimeout(600);
     const trigger = page.getByTestId("coverage-count-dropdown-toggle");
     await trigger.focus();
     await page.keyboard.press("Enter");
