@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@mapbox/vector-tile": "^3.0.0",
-    "@sentry/node": "^11.13.0",
+    "@sentry/node": "^11.16.0",
     "apicache": "1.6.3",
     "axios": "1.21.1",
     "cors": "^2.8.6",
@@ -24,7 +24,7 @@
     "http-errors": "^2.0.0",
     "knex": "3.3.0",
     "morgan": "1.12.1",
-    "pbf": "^5.1.2",
+    "pbf": "^5.2.0",
     "pg": "^8.23.1",
     "pg-parse-float": "^0.0.1",
     "redis": "6.3.1",
