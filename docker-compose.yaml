@@ -95,7 +95,7 @@ services:
   # stored-procedure changes on every `up`. 1_schema.sql is NEVER applied here
   # (it DROPs tables).
   db_migrate:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     depends_on:
       db:
         condition: service_healthy
