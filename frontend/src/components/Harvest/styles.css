@@ -396,6 +396,18 @@
   overflow-wrap: break-word;
 }
 
+/* A deliberate opt-out, not a failure. */
+.harvest-info-box {
+  background: var(--harvest-info-bg);
+  color: var(--harvest-info-ink);
+  border-radius: 4px;
+  padding: 0.6rem 0.85rem;
+  font-size: 0.85rem;
+  margin-bottom: 1rem;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
 /* Amber like skipped so it reads as "heads-up", not "failure". */
 .harvest-warning-box {
   background: var(--harvest-warn-bg);
