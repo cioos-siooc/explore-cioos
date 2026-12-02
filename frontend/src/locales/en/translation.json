@@ -950,6 +950,7 @@
   "selectionHelp_filters_title": "Your filters travel with the order",
   "selectionHelp_filters_body": "Time, depth and the area are applied to the download, and each can be switched off in the Download window. Three exceptions: direct ERDDAP™ links use the bounding box of a drawn polygon rather than its exact shape, datasets with no depth variable ignore the depth filter, and OBIS records come as the full dataset snapshot.",
   "datasetMapCardDetailsText": "Details",
+  "datasetMapCardHintText": "Click for more details",
   "closeDatasetText": "Close this dataset",
   "sidebarWideViewTitle": "Widen this page over the map",
   "sidebarNarrowViewTitle": "Return this page to the sidebar",

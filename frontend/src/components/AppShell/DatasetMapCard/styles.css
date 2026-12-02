@@ -43,6 +43,7 @@
 .datasetMapCardTitle {
   display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
   align-items: flex-start;
   gap: 6px;
   min-width: 0;
@@ -66,6 +67,12 @@
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow: hidden;
+}
+
+.datasetMapCardHint {
+  font-size: var(--cioos-font-size-xs);
+  font-weight: 400;
+  color: var(--cioos-ink-80);
 }
 
 .datasetMapCardTitleIcon {
