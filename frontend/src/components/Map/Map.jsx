@@ -1041,8 +1041,7 @@ export default function CreateMap({
     withAlpha(hexOutlineColor, 0.6),
   ];
 
-  // Zoom only: the count reaches transparency through the ramp's alpha
-  // (toRampStops), and MapLibre multiplies the two. `scale` multiplies the
+  // Zoom only; the count is told by colour alone. `scale` multiplies the
   // stops because MapLibre rejects wrapping a top-level zoom interpolate.
   const scaleStops = (stops, scale) =>
     stops.flatMap(([zoom, opacity]) => [zoom, opacity * scale]);
