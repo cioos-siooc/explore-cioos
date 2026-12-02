@@ -103,15 +103,16 @@ export const basemapHandoffEndZoom = 10;
 export const basemapPrewarmZoom = 9;
 
 // Fill opacity of the count hexes by zoom: the main hexes up to the marker
-// tier, the coverage cells from there. Below the tier the floor stays high so
-// a one-day cell reads as data, not as the water tint; at the tier the white
-// edges mark each cell and the fill steps back for the markers; across the
-// basemap hand-over it thins to a tint as the border takes over. Shared with
-// the legend, whose bar is drawn as faint as the cells it keys.
+// tier, the coverage cells from there. Below the tier the fill stays
+// see-through so the basemap reads under cells that cover whole coastlines;
+// at the tier the white edges mark each cell and the fill steps back for the
+// markers; across the basemap hand-over it thins to a tint as the border takes
+// over. Shared with the legend, whose bar is drawn as faint as the cells it
+// keys.
 export const MARKER_FADE_END_ZOOM = MARKER_MIN_ZOOM + 0.15;
 export const HEX_FILL_OPACITY_STOPS = [
-  [0, 0.85],
-  [MARKER_MIN_ZOOM, 0.7],
+  [0, 0.6],
+  [MARKER_MIN_ZOOM, 0.6],
   [MARKER_FADE_END_ZOOM, 0.45],
   [basemapHandoffStartZoom, 0.4],
   [basemapHandoffEndZoom, 0.2],
