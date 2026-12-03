@@ -95,7 +95,9 @@ services:
   # stored-procedure changes on every `up`. 1_schema.sql is NEVER applied here
   # (it DROPs tables).
   db_migrate:
-    image: postgres:18-alpine
+    # Same image as db so psql always matches the server's major version.
+    build: ./database
+    platform: linux/x86_64
     depends_on:
       db:
         condition: service_healthy
