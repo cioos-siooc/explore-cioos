@@ -117,7 +117,12 @@ class CDEComplianceChecker:
         cde_ingest = self.dataset.globals.get("cde_ingest", "")
 
         if cde_ingest.lower() == "false":
-            self.failed_error("cde_ingest=False", INGEST_FLAG_FALSE)
+            self.failed_error(
+                "Excluded on purpose: the dataset sets the global attribute "
+                f"cde_ingest={cde_ingest}, so CDE does not harvest it. Remove "
+                "the attribute (or set it to True) in datasets.xml to include it",
+                INGEST_FLAG_FALSE,
+            )
             return False
         return True
 
