@@ -77,6 +77,18 @@ def erddap_join_key(url):
     return re.sub(r"^https?://", "", url.strip().lower()).rstrip("/")
 
 
+def ckan_ids_by_dataset(df_ckan, erddap_url):
+    """{dataset_id: ckan_id} for one server; None when the catalogue is unknown.
+
+    An empty catalogue counts as unknown: trusting it would re-harvest every
+    linked dataset.
+    """
+    if df_ckan is None or df_ckan.empty:
+        return None
+    rows = df_ckan[df_ckan["erddap_url"].map(erddap_join_key) == erddap_join_key(erddap_url)]
+    return dict(zip(rows["dataset_id"], rows["ckan_id"], strict=True))
+
+
 def unescape_ascii_list(values):
     return [unescape_ascii(x) for x in values]
 

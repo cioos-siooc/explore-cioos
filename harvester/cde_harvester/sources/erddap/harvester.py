@@ -113,12 +113,13 @@ class ERDDAPHarvester(BaseHarvester):
     DATASET_FLUSH_EVERY = 50
 
     def __init__(self, erddap_url, limit_dataset_ids=None, cache_requests=False,
-                 run_id=None, skip_unchanged=False):
+                 run_id=None, skip_unchanged=False, ckan_ids=None):
         self.erddap_url = erddap_url
         self.limit_dataset_ids = limit_dataset_ids
         self.cache_requests = cache_requests
         self.run_id = run_id
         self.skip_unchanged = skip_unchanged
+        self.ckan_ids = ckan_ids
 
     @staticmethod
     def get_datasets_to_skip():
@@ -163,7 +164,7 @@ class ERDDAPHarvester(BaseHarvester):
         df_all_datasets = erddap.df_all_datasets
 
         previous_hashes = (
-            load_previous_hashes(self.erddap_url) if self.skip_unchanged else {}
+            load_previous_hashes(self.erddap_url, self.ckan_ids) if self.skip_unchanged else {}
         )
 
         empty_attempts = pd.DataFrame(
@@ -559,13 +560,13 @@ def _erddap_task_run_name():
 
 @task(task_run_name=_erddap_task_run_name)
 def harvest_erddap(erddap_url, limit_dataset_ids=None, cache_requests=False,
-                   run_id=None, skip_unchanged=False):
+                   run_id=None, skip_unchanged=False, ckan_ids=None):
     """Prefect task wrapper for ERDDAPHarvester.
 
     A @task, not a subflow, so servers harvest concurrently via .submit().
     """
     harvester = ERDDAPHarvester(
         erddap_url, limit_dataset_ids, cache_requests,
-        run_id=run_id, skip_unchanged=skip_unchanged,
+        run_id=run_id, skip_unchanged=skip_unchanged, ckan_ids=ckan_ids,
     )
     return harvester.harvest()
