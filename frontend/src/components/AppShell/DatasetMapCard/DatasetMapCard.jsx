@@ -64,6 +64,9 @@ export default function DatasetMapCard({ dataset, className }) {
             />
             {dataset.title}
           </span>
+          <span className="datasetMapCardHint" aria-hidden="true">
+            {t("datasetMapCardHintText")}
+          </span>
         </button>
         {/* Same framed state as the page's own zoom button. */}
         {canZoom && (
