@@ -134,6 +134,23 @@ const SHORELINE_FILTER = [
   true,
 ];
 
+// Not part of the style: Map.jsx slots it between the hex fills, whose
+// opaque cells would otherwise hide which of them are on land, and the
+// markers.
+export const COASTLINE_OVER_DATA_LAYER = {
+  id: "coastline-over-data",
+  type: "line",
+  source: "ofm",
+  "source-layer": "water",
+  filter: SHORELINE_FILTER,
+  layout: { "line-join": "round" },
+  paint: {
+    "line-color": "#F3F0EC",
+    "line-opacity": 0.3,
+    "line-width": ["interpolate", ["linear"], ["zoom"], 2, 0.6, 7, 1.2, 14, 2],
+  },
+};
+
 // Shared by label-water and label-water-line so a water body labels alike
 // whichever geometry it is stored as. Lakes get a larger bold tier to read as
 // freshwater without a colour change.

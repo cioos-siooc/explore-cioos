@@ -70,6 +70,7 @@ import {
 } from "../../state/dataLayers.js";
 import {
   buildBasemapStyle,
+  COASTLINE_OVER_DATA_LAYER,
   getLabelTextField,
   POLAR_CAPS_LAYER_ID,
   LABEL_LAYER_IDS,
@@ -2405,8 +2406,12 @@ export default function CreateMap({
           "fill-color-transition": NO_TRANSITION,
         },
       },
-      POLAR_CAPS_LAYER_ID,
+      // Never on screen with the markers (the zoom ranges meet at
+      // hexMaxZoom), so sharing their slot under the coastline costs nothing.
+      "points-halo",
     );
+
+    map.current.addLayer(COASTLINE_OVER_DATA_LAYER, "points-halo");
 
     map.current.addLayer(
       {
