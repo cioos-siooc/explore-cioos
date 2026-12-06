@@ -240,14 +240,20 @@ test.describe("pointing at markers and tracks", () => {
 
   test("closing the dataset a marker opened leaves it closed", async ({
     page,
-  }) => {
-    // On a phone the list rises over the page the click opened. Closing the
-    // page from there must not hand Back an entry that reopens it.
+  }, testInfo) => {
+    // Closing must not hand Back an entry that reopens the dataset. A phone
+    // closes it from the map card, wider screens from the page.
     await openScene(page);
     await clickUntil(page, LONE_MARKER.at, () =>
       expect(page).toHaveURL(/[?&]dataset=/, { timeout: 1_000 }),
     );
-    await page.getByTestId("sidebar-close-dataset").click();
+    await page
+      .getByTestId(
+        testInfo.project.name === "mobile"
+          ? "dataset-map-card-close"
+          : "sidebar-close-dataset",
+      )
+      .click();
     await expect(page).not.toHaveURL(/[?&]dataset=/);
     await page.waitForTimeout(1_000);
     await expect(page).not.toHaveURL(/[?&]dataset=/);

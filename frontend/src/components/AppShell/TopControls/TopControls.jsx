@@ -71,6 +71,7 @@ export default function TopControls() {
       className={classNames("topBar", { besideSidebar: sidebarOpen })}
       ref={barRef}
       data-testid="top-bar"
+      data-map-cover
     >
       <BrandSearch>
         <div className="topBarStatusRow">

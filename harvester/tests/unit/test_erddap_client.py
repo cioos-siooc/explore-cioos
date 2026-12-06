@@ -218,6 +218,17 @@ class TestCroissantVersionGate:
         digest, has_files, reason = erddap.get_croissant_fingerprint(ERDDAP_URL, "ds1")
         assert digest and has_files and reason is None
 
+    def test_unescaped_backslash_is_tolerated(self):
+        erddap = self._erddap_with("ERDDAP_version=2.31\n")
+        self.CROISSANT = (
+            r'{"description": "GPRMC\.EWHEM", "name": "a\\.b \"q\" é",'
+            r' "distribution": [{"@type": "cr:FileObject", "name": "a.nc"}]}'
+        )
+        digest, has_files, reason = erddap.get_croissant_fingerprint(ERDDAP_URL, "ds1")
+        assert digest and has_files and reason is None
+        assert client._loads_croissant(self.CROISSANT)["description"] == r"GPRMC\.EWHEM"
+        assert client._loads_croissant(self.CROISSANT)["name"] == r'a\.b "q" é'
+
     def test_harvest_version_bump_changes_the_hash(self, monkeypatch):
         erddap = self._erddap_with("ERDDAP_version=2.28\n")
         before, _, _ = erddap.get_croissant_fingerprint(ERDDAP_URL, "ds1")

@@ -90,6 +90,19 @@ CROISSANT_MIN_VERSION = (2, 28)
 
 _ERDDAP_VERSION_RE = re.compile(r"ERDDAP_version=(\d+)\.(\d+)")
 
+_JSON_ESCAPE_RE = re.compile(r"\\(.)", re.DOTALL)
+
+
+def _loads_croissant(text):
+    r"""ERDDAP 2.31 copies an attribute's backslash unescaped into some
+    Croissant fields: long_name GPRMC\.EWHEM becomes invalid JSON."""
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return json.loads(_JSON_ESCAPE_RE.sub(
+            lambda m: m[0] if m[1] in '"\\/bfnrtu' else "\\" + m[0], text
+        ))
+
 
 def _croissant_digest(doc, salt=""):
     canonical = json.dumps(doc, sort_keys=True, separators=(",", ":"))
@@ -369,7 +382,7 @@ class ERDDAP:
             )
             if response.status_code != 200:
                 return None, False, HASH_CROISSANT_HTTP_ERROR
-            doc = response.json()
+            doc = _loads_croissant(response.text)
         except Exception:
             self.logger.warning(
                 "Could not read Croissant for %s", dataset_id, exc_info=True

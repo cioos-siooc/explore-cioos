@@ -45,7 +45,7 @@ export default function TopBarRow({ contentKey, children }) {
     <div
       ref={rowRef}
       className={classNames("topBarRow", phase)}
-      inert={phase === "leaving" ? "" : undefined}
+      inert={phase === "leaving"}
       onAnimationEnd={(event) => {
         if (event.target === event.currentTarget) settle();
       }}
