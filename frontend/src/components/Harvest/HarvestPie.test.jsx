@@ -143,7 +143,7 @@ describe("HarvestPie", () => {
       { status: "error", reason_code: "HTTP_ERROR", n: 1 },
     ]);
     const rows = screen.getAllByRole("listitem");
-    expect(rows[2]).toHaveTextContent("Ingest disabled");
+    expect(rows[2]).toHaveTextContent("Excluded (cde_ingest=false)");
     expect(rows[2]).toHaveClass("harvest-pie-disabled");
     expect(rows[1]).not.toHaveClass("harvest-pie-disabled");
   });
