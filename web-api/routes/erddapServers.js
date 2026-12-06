@@ -4,6 +4,23 @@ const router = express.Router();
 const db = require("../db");
 const { pipeline } = require("../utils/routePipeline");
 
+/**
+ * @swagger
+ * /erddapServers:
+ *   get:
+ *     summary: List ERDDAP servers
+ *     tags: [ErddapServers]
+ *     description: Base URLs of the harvested ERDDAP servers, the values the erddapServers filter takes.
+ *     responses:
+ *       200:
+ *         description: Array of ERDDAP base URLs.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: array
+ *               items: { type: string }
+ */
+
 // OBIS datasets carry the sentinel https://obis.org erddap_url; excluded
 // because the Data Source filter represents OBIS via /obisNodes.
 
