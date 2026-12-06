@@ -34,6 +34,7 @@ export const OBIS_FORMATS = ["csv", "parquet"];
 const FAILURE_TEXT_KEYS = {
   network: "submissionStateTextFailedNetwork",
   rejected: "submissionStateTextFailedRejected",
+  verification: "submissionStateTextFailedVerification",
   server: "submissionStateTextFailedServer",
 };
 
@@ -115,7 +116,7 @@ export default function DownloadProvider({ children }) {
     if (!remember) setSavedEmail("");
   }
 
-  function handleSubmission() {
+  function handleSubmission(turnstileToken) {
     setSubmissionState("submitted");
     if (rememberEmail && validateEmail(email)) setSavedEmail(email);
     // Cookieless and anonymous (see PrivacyModal). Absent when the script is
@@ -127,7 +128,7 @@ export default function DownloadProvider({ children }) {
       },
     });
     // Here rather than in an effect watching for "submitted".
-    submitRequest();
+    submitRequest(turnstileToken);
   }
 
   // The selection as the package queue reads it.
@@ -159,7 +160,7 @@ export default function DownloadProvider({ children }) {
     return queryString;
   }
 
-  function submitRequest() {
+  function submitRequest(turnstileToken) {
     const url = `${server}/download?${downloadQuery(
       pointsToDownload.map((point) => point.pk),
     )}`;
@@ -168,13 +169,19 @@ export default function DownloadProvider({ children }) {
     fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email, turnstileToken }),
     })
       .then((response) => {
         if (response.ok) {
           setSubmissionState("successful");
         } else {
-          setFailureReason(response.status < 500 ? "rejected" : "server");
+          setFailureReason(
+            response.status === 403
+              ? "verification"
+              : response.status < 500
+                ? "rejected"
+                : "server",
+          );
           setSubmissionState("failed");
         }
       })

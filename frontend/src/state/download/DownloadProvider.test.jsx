@@ -78,16 +78,20 @@ describe("DownloadProvider", () => {
         download.setEmail("diver@example.com");
         download.setRememberEmail(remember);
       });
-      act(() => download.handleSubmission());
+      act(() => download.handleSubmission("turnstile-token"));
       await waitFor(() => expect(requests).toHaveLength(1));
     }
 
-    it("POSTs the address in the body, never in the URL", async () => {
+    it("POSTs the address and Turnstile token in the body, never in the URL", async () => {
       await submit(false);
       const [{ url, init }] = requests;
       expect(url).not.toContain("example.com");
+      expect(url).not.toContain("turnstile-token");
       expect(init.method).toBe("POST");
-      expect(JSON.parse(init.body)).toEqual({ email: "diver@example.com" });
+      expect(JSON.parse(init.body)).toEqual({
+        email: "diver@example.com",
+        turnstileToken: "turnstile-token",
+      });
     });
 
     it("keeps nothing on the device unless asked to", async () => {
@@ -244,6 +248,11 @@ describe("DownloadProvider", () => {
       "the API rejects the request",
       () => new Response(null, { status: 400 }),
       "submissionStateTextFailedRejected",
+    ],
+    [
+      "Cloudflare refuses the bot check",
+      () => new Response(null, { status: 403 }),
+      "submissionStateTextFailedVerification",
     ],
     [
       "the API can't be reached",

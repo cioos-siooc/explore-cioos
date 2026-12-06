@@ -65,6 +65,10 @@ export default defineConfig(({ mode }) => {
       ),
       "process.env.ENVIRONMENT": JSON.stringify(env.ENVIRONMENT),
       "process.env.SENTRY_RELEASE": JSON.stringify(env.SENTRY_RELEASE),
+      // Cloudflare's always-pass test key when unset (local dev, tests).
+      "process.env.TURNSTILE_SITE_KEY": JSON.stringify(
+        env.TURNSTILE_SITE_KEY || "1x00000000000000000000AA",
+      ),
     },
     server: {
       port: 8000,

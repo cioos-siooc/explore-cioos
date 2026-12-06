@@ -1,6 +1,8 @@
 import * as React from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import classNames from "classnames";
+import { Turnstile } from "@marsidev/react-turnstile";
 import isEmpty from "lodash-es/isEmpty";
 
 import DownloadDetails from "../../Controls/DownloadDetails/DownloadDetails.jsx";
@@ -19,8 +21,11 @@ import "./styles.css";
  * is DownloadDetails.
  */
 export default function DownloadPanel() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { setShowPrivacyModal } = useUI();
+  const turnstile = useRef();
+  const [turnstileToken, setTurnstileToken] = useState();
+  const [turnstileFailed, setTurnstileFailed] = useState(false);
   const { query, timeFilterActive, depthFilterActive } = useFilters();
   const {
     polygon,
@@ -99,15 +104,22 @@ export default function DownloadPanel() {
               className={classNames("submitRequestButton", {
                 disabled:
                   !emailValid ||
+                  !turnstileToken ||
                   isEmpty(pointsToDownload) ||
                   submissionState === "submitted",
               })}
               disabled={
                 !emailValid ||
+                !turnstileToken ||
                 isEmpty(pointsToDownload) ||
                 submissionState === "submitted"
               }
-              onClick={() => handleSubmission()}
+              onClick={() => {
+                handleSubmission(turnstileToken);
+                // Tokens are single-use: fetch a fresh one for the next request.
+                setTurnstileToken(undefined);
+                turnstile.current?.reset();
+              }}
             >
               {!isEmpty(pointsToDownload) &&
               submissionFeedback &&
@@ -116,6 +128,31 @@ export default function DownloadPanel() {
                 : t("submitRequestButtonSubmitText")}
             </button>
           </div>
+          {/* Invisible unless Cloudflare wants the visitor to interact. */}
+          <Turnstile
+            ref={turnstile}
+            siteKey={process.env.TURNSTILE_SITE_KEY}
+            options={{
+              action: "download",
+              appearance: "interaction-only",
+              language: i18n.language,
+              size: "flexible",
+            }}
+            onSuccess={(token) => {
+              setTurnstileToken(token);
+              setTurnstileFailed(false);
+            }}
+            onExpire={() => setTurnstileToken(undefined)}
+            onError={() => {
+              setTurnstileToken(undefined);
+              setTurnstileFailed(true);
+            }}
+          />
+          {turnstileFailed && (
+            <p className="submissionFeedback error" role="alert">
+              {t("downloadVerificationFailedText")}
+            </p>
+          )}
           <Switch
             id="downloadRememberEmail"
             label={t("downloadRememberEmailLabel")}
