@@ -317,11 +317,9 @@ const DATA_STALE_OPACITY = 0.25;
 // the /pointQuery fetch.
 const DRAW_UPDATE_DEBOUNCE_MS = 300;
 // Hit-testing and re-filtering the hover layers on every frame of a sweep
-// trailed the cursor; settle first.
-const HOVER_DEBOUNCE_MS = 50;
-// A chip waits for the cursor to rest so a sweep doesn't flash one per cell;
-// once open it follows the cursor without waiting again.
-const CHIP_DELAY_MS = 250;
+// trailed the cursor, and flashed a chip on every cell; wait for the cursor
+// to rest.
+const HOVER_DEBOUNCE_MS = 250;
 // Zoomed in, one or two cells are often all there is; falling back to the
 // catalogue-wide domain painted them pale. generateColorStops gives a
 // one-value range a mid shade.
@@ -877,11 +875,6 @@ export default function CreateMap({
         maxWidth: "260px",
       }),
   );
-  const chipTimer = useRef();
-  function hideChip() {
-    clearTimeout(chipTimer.current);
-    popup.remove();
-  }
 
   // A dot under the label, so the depth reads as that exact spot's. The label
   // is its own React root: MapLibre owns the popup's DOM.
@@ -1960,7 +1953,7 @@ export default function CreateMap({
 
   useEffect(() => {
     if (!depthToolActive) return undefined;
-    hideChip();
+    popup.remove();
     const canvas = map.current?.getCanvas();
     if (canvas) canvas.style.cursor = "crosshair";
     const exitOnEscape = (e) => {
@@ -2988,22 +2981,19 @@ export default function CreateMap({
             : line,
         );
       if (lines.length === 0) {
-        hideChip();
+        popup.remove();
         return;
       }
-      const html = `<span class="mapChip">${lines
-        .map((line) => `<span class="mapChipLine">${escapeHtml(line)}</span>`)
-        .join("")}</span>`;
-      const open = () =>
-        popup.setLngLat(lngLat).setHTML(html).addTo(map.current);
-      clearTimeout(chipTimer.current);
-      if (popup.isOpen()) {
-        open();
-        return;
-      }
-      chipTimer.current = setTimeout(() => {
-        if (map.current) open();
-      }, CHIP_DELAY_MS);
+      popup
+        .setLngLat(lngLat)
+        .setHTML(
+          `<span class="mapChip">${lines
+            .map(
+              (line) => `<span class="mapChipLine">${escapeHtml(line)}</span>`,
+            )
+            .join("")}</span>`,
+        )
+        .addTo(map.current);
     };
 
     const showGriddapTooltip = (e, features) => {
@@ -3189,7 +3179,7 @@ export default function CreateMap({
 
       if (!winner) {
         map.current.getCanvas().style.cursor = "grab";
-        hideChip();
+        popup.remove();
         return;
       }
 
@@ -3231,7 +3221,7 @@ export default function CreateMap({
       setHexHover(null);
       if (!draw.getMode().includes("draw") && !depthToolActiveRef.current) {
         map.current.getCanvas().style.cursor = "grab";
-        hideChip();
+        popup.remove();
       }
     });
   }
@@ -3309,7 +3299,7 @@ export default function CreateMap({
       if (nearestMarker && nonMarkerHits.length === 0) {
         const markerDatasetPks = datasetPksOf(nearestMarker);
         if (markerDatasetPks.length === 1) {
-          hideChip();
+          popup.remove();
           // The shape buildFeatureQuery would use, so the ring matches the
           // marker exactly once the record is closed.
           const highlight = {
@@ -3351,7 +3341,7 @@ export default function CreateMap({
         markerHits.length === 0 &&
         gridHits.length === 0
       ) {
-        hideChip();
+        popup.remove();
         // The selected track's drawing is this click's highlight, and this path
         // skips the featureQuery effect that would clear an earlier region.
         map.current
@@ -3368,7 +3358,7 @@ export default function CreateMap({
 
       const query = buildFeatureQuery(e.lngLat, hits, featureQueryContext());
 
-      hideChip();
+      popup.remove();
       onFeatureQueryRef.current(query);
 
       // For empty water right after the marker path: React bails out of a no-op
