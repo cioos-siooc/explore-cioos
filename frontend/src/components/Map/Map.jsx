@@ -70,7 +70,7 @@ import {
 } from "../../state/dataLayers.js";
 import {
   buildBasemapStyle,
-  COASTLINE_OVER_DATA_LAYER,
+  COASTLINE_OVER_DATA_LAYERS,
   getLabelTextField,
   POLAR_CAPS_LAYER_ID,
   LABEL_LAYER_IDS,
@@ -2411,7 +2411,11 @@ export default function CreateMap({
       "points-halo",
     );
 
-    map.current.addLayer(COASTLINE_OVER_DATA_LAYER, "points-halo");
+    // Only over the hexes: once the markers take over, the basemap's own
+    // coastline under the imagery is enough.
+    for (const layer of COASTLINE_OVER_DATA_LAYERS) {
+      map.current.addLayer({ ...layer, maxzoom: hexMaxZoom }, "points-halo");
+    }
 
     map.current.addLayer(
       {
