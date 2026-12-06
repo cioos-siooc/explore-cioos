@@ -14,6 +14,7 @@ from urllib3.util.retry import Retry
 
 from cde_harvester.core.observability import run_logger
 from cde_harvester.core.record_metadata import from_ckan
+from cde_harvester.sources.erddap.client import ERDDAP_FORMER_URLS
 from cde_harvester.user_agent import USER_AGENT
 
 CKAN_API_URL = "https://catalogue.cioos.ca/api/3"
@@ -72,9 +73,18 @@ def split_erddap_url(url):
     return (erddap_host, dataset_id)
 
 
+def _bare_url(url):
+    return re.sub(r"^https?://", "", url.strip().lower()).rstrip("/")
+
+
+# CKAN records keep linking a moved server's former URL.
+_CURRENT_BY_FORMER = {_bare_url(f): _bare_url(c) for c, f in ERDDAP_FORMER_URLS.items()}
+
+
 def erddap_join_key(url):
     """Scheme/case-insensitive key so http/https variants of one server still join."""
-    return re.sub(r"^https?://", "", url.strip().lower()).rstrip("/")
+    key = _bare_url(url)
+    return _CURRENT_BY_FORMER.get(key, key)
 
 
 def unescape_ascii_list(values):

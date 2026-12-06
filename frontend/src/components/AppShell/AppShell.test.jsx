@@ -294,6 +294,26 @@ describe("AppShell (composition)", () => {
       expect(screen.getByTestId("top-bar")).toContainElement(card);
     });
 
+    it("is where a phone opens a dataset, the page one tap away", async () => {
+      setViewportWidth(MOBILE_WIDTH);
+      window.localStorage.setItem("cde.introSeen", "true");
+      const row = pointQueryFixture[0];
+      renderWithProviders(<AppShell />, {
+        providers: "app",
+        url: `/?dataset=${row.dataset_id}`,
+      });
+      const card = await screen.findByTestId(
+        "dataset-map-card",
+        {},
+        { timeout: 3000 },
+      );
+      expect(card).toHaveAccessibleName(row.title);
+      expect(screen.getByTestId("sidebar-datasets")).toHaveAttribute(
+        "data-expanded",
+        "false",
+      );
+    });
+
     it("is left for good from the card's close button", async () => {
       const { user } = await minimize();
       await user.click(screen.getByTestId("dataset-map-card-close"));

@@ -14,7 +14,7 @@ import {
 import platforms from "../../platforms.json";
 import { platformColor } from "../../platformVocab.js";
 import { withAlpha } from "../../utilities";
-import { FIRST_LABEL_LAYER_ID } from "./basemapStyle.js";
+import { POLAR_CAPS_LAYER_ID } from "./basemapStyle.js";
 import { radiusExpression } from "./pointRadius.js";
 import { rampExpression } from "./hexRamp.js";
 
@@ -386,7 +386,7 @@ function layerSpecs({ tracksVisible }) {
           "circle-stroke-width": 10,
         },
       },
-      FIRST_LABEL_LAYER_ID,
+      POLAR_CAPS_LAYER_ID,
     ],
     // Below HEX_MAX_ZOOM these counts are merged into the 'hexes' layer.
     [
@@ -456,7 +456,7 @@ function layerSpecs({ tracksVisible }) {
           "fill-color-transition": NO_TRANSITION,
         },
       },
-      FIRST_LABEL_LAYER_ID,
+      POLAR_CAPS_LAYER_ID,
     ],
     [
       {
@@ -475,7 +475,7 @@ function layerSpecs({ tracksVisible }) {
         },
         filter: NOTHING_SELECTED,
       },
-      FIRST_LABEL_LAYER_ID,
+      POLAR_CAPS_LAYER_ID,
     ],
     // 'points' sort-key can't depend on feature-state, so focused markers were
     // buried under grey ones; they're redrawn on top from a copy. Purely
@@ -605,7 +605,7 @@ function layerSpecs({ tracksVisible }) {
           "line-opacity": 0.9,
         },
       },
-      FIRST_LABEL_LAYER_ID,
+      POLAR_CAPS_LAYER_ID,
     ]),
 
     // No beforeId, so the click highlight draws over every data layer: a

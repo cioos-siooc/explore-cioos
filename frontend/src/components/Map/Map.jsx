@@ -50,6 +50,7 @@ import {
 import {
   buildBasemapStyle,
   getLabelTextField,
+  POLAR_CAPS_LAYER_ID,
   LABEL_LAYER_IDS,
   nonnaColorRamp,
 } from "./basemapStyle.js";
@@ -918,6 +919,11 @@ export default function CreateMap({
     map.current.setProjection({
       type: projection === "globe" ? "globe" : "mercator",
     });
+    map.current.setLayoutProperty(
+      POLAR_CAPS_LAYER_ID,
+      "visibility",
+      projection === "globe" ? "visible" : "none",
+    );
   }, [projection]);
 
   // The camera settings are shared with ZoomToDataset, which compares them
@@ -1223,7 +1229,7 @@ export default function CreateMap({
       // The projection is part of the style in MapLibre 5 and must be set here:
       // the projection effect's first run happens while map.current is null.
       style: {
-        ...buildBasemapStyle(i18n.language, bathymetryPalette),
+        ...buildBasemapStyle(i18n.language, bathymetryPalette, projection),
         projection: { type: projection === "globe" ? "globe" : "mercator" },
       },
       // The default 'high-performance' wakes the discrete GPU on dual-GPU

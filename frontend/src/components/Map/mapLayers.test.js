@@ -1,6 +1,6 @@
 import { beforeAll, describe, it, expect, vi } from "vitest";
 
-import { FIRST_LABEL_LAYER_ID } from "./basemapStyle.js";
+import { POLAR_CAPS_LAYER_ID } from "./basemapStyle.js";
 import {
   SELECTION_FILTERED_LAYERS,
   addDataLayers,
@@ -61,7 +61,7 @@ describe("addDataLayers", () => {
   });
 
   it("adds every layer after its beforeId and its source", () => {
-    const map = fakeMap([FIRST_LABEL_LAYER_ID]);
+    const map = fakeMap([POLAR_CAPS_LAYER_ID]);
     expect(() => addDataLayers(map, queries, styles())).not.toThrow();
     [
       ...observationLayerIds,
@@ -71,7 +71,7 @@ describe("addDataLayers", () => {
   });
 
   it("creates layers in the state the styles describe", () => {
-    const map = fakeMap([FIRST_LABEL_LAYER_ID]);
+    const map = fakeMap([POLAR_CAPS_LAYER_ID]);
     addDataLayers(map, { ...queries, tracksVisible: true }, styles());
     expect(map.getLayer("hexes").paint["fill-opacity"]).toBe(0);
     expect(map.getLayer("points-halo").paint["circle-radius"]).toBeDefined();

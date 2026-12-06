@@ -11,8 +11,9 @@ import isEmpty from "lodash-es/isEmpty";
 
 import { useChanged } from "../../utilities.jsx";
 import { usePersistentState } from "../usePersistentState.js";
+import { MINIMIZED_PARAM } from "../selection/previewParams.js";
 import { useSelection } from "../selection/SelectionProvider.jsx";
-import useMediaQuery, { SHORT_QUERY } from "./useMediaQuery.js";
+import useMediaQuery, { MOBILE_QUERY, SHORT_QUERY } from "./useMediaQuery.js";
 
 const UIContext = createContext();
 
@@ -35,6 +36,7 @@ export default function UIProvider({ children }) {
     useSelection();
 
   const wideScreen = useMediaQuery(WIDE_SCREEN_QUERY);
+  const isMobile = useMediaQuery(MOBILE_QUERY);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showFiltersModal, setShowFiltersModal] = useState(false);
   const [showDownloadModal, setShowDownloadModal] = useState(false);
@@ -98,8 +100,17 @@ export default function UIProvider({ children }) {
   );
 
   // Keyed on the pk: a results refresh hands the open dataset back as a new
-  // object, which must not reopen a sidebar the user collapsed over it.
-  useRevealSidebar(inspectDataset?.pk, Boolean, setSidebarOpen);
+  // object, which must not reopen a sidebar the user collapsed over it. A link
+  // to a minimized page skips only the reveal of the page it opened on. A phone
+  // lands on the map with the dataset card, its page one tap away.
+  const [openingMinimized, setOpeningMinimized] = useState(
+    () =>
+      new URL(window.location.href).searchParams.get(MINIMIZED_PARAM) === "1",
+  );
+  if (useChanged(inspectDataset?.pk) && inspectDataset) {
+    if (openingMinimized) setOpeningMinimized(false);
+    else setSidebarOpen(!isMobile);
+  }
 
   useRevealSidebar(selectedTrajectory, Boolean, setSidebarOpen);
 

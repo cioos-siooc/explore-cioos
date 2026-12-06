@@ -17,8 +17,9 @@ import {
 } from "./mapLayers.js";
 
 // Hit-testing and re-filtering the hover layers on every frame of a sweep
-// trailed the cursor; settle first.
-const HOVER_DEBOUNCE_MS = 50;
+// trailed the cursor, and flashed a chip on every cell; wait for the cursor
+// to rest.
+const HOVER_DEBOUNCE_MS = 250;
 
 // The hover chip and outlines. `latest` is Map.jsx's latest-props ref.
 export function installHover(
