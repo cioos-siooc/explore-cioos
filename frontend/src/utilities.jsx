@@ -3,6 +3,7 @@ import isEmpty from "lodash-es/isEmpty";
 import { scaleLinear, scaleLog } from "d3-scale";
 import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { defaultQuery } from "./components/config.js";
+import erddapServersJSON from "./erddapServers.json";
 
 export function setAllOptionsIsSelectedTo(isSelected, options, setOptions) {
   setOptions(
@@ -956,6 +957,18 @@ export function erddapServerSlug(url) {
     .replace(/[./]/g, "-");
 }
 
+// Links shared before a server moved carry its former URL.
+export function currentErddapUrl(url) {
+  return erddapServersJSON.find((s) => s.formerUrls?.includes(url))?.url ?? url;
+}
+
+function currentServerSlug(slug) {
+  const moved = erddapServersJSON.find((s) =>
+    s.formerUrls?.some((url) => erddapServerSlug(url) === slug),
+  );
+  return moved ? erddapServerSlug(moved.url) : slug;
+}
+
 export function datasetUrlKey(row) {
   if (!row?.dataset_id) return undefined;
   return {
@@ -970,7 +983,7 @@ export function datasetMatchesUrlKey(row, searchParams) {
   if (!dataset || row?.dataset_id !== dataset) return false;
   const server = searchParams.get("server");
   if (!server) return true;
-  return datasetUrlKey(row)?.server === server;
+  return datasetUrlKey(row)?.server === currentServerSlug(server);
 }
 
 export function splitLines(s) {

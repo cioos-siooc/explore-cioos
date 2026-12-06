@@ -23,6 +23,7 @@ from cde_harvester.core.record_metadata import merge
 from cde_harvester.core.schemas import HarvestAttemptSchema
 from cde_harvester.sources import resolve_source
 from cde_harvester.sources.ckan.create_ckan_erddap_link import (
+    ckan_ids_by_dataset,
     erddap_join_key,
     get_ckan_records,
     unescape_ascii,
@@ -405,6 +406,12 @@ def main(erddap_urls, cache_requests, folder, dataset_ids,
             obis_dataset_ids = None
             obis_discovery = None
 
+        # Before the ERDDAP harvests: skip_unchanged needs the current links.
+        df_ckan = pd.DataFrame()
+        if erddap_urls_list:
+            logger.info("Gathering CKAN data")
+            df_ckan = get_ckan_records.submit(limit_dataset_ids, cache=cache_requests).result()
+
         for erddap_url in erddap_urls_list:
             logger.info("Submitting harvest task for %s", erddap_url)
             future = harvest_erddap.submit(
@@ -413,6 +420,7 @@ def main(erddap_urls, cache_requests, folder, dataset_ids,
                 cache_requests,
                 run_id=run_id,
                 skip_unchanged=skip_unchanged,
+                ckan_ids=ckan_ids_by_dataset(df_ckan, erddap_url),
             )
             erddap_futures.append(future)
 
@@ -530,7 +538,6 @@ def main(erddap_urls, cache_requests, folder, dataset_ids,
             len(erddap_verified),
         )
 
-    df_ckan = pd.DataFrame()
     if not erddap_datasets.empty:
         standard_names_harvested = (
             variables.query("not standard_name.isnull()")["standard_name"].unique().tolist()
@@ -556,15 +563,6 @@ def main(erddap_urls, cache_requests, folder, dataset_ids,
                 standard_names_not_harvested_that_are_real,
             )
 
-        logger.info("Gathering CKAN data")
-        # .submit() + wait_for so the Prefect flow graph draws the real order;
-        # the futures are already resolved.
-        df_ckan = get_ckan_records.submit(
-            erddap_datasets["dataset_id"].to_list(), cache=cache_requests,
-            wait_for=erddap_futures,
-        )
-
-    # df_ckan may be a future; Prefect resolves it on submit.
     merge_and_write_csvs.submit(
         folder=folder,
         erddap_datasets=erddap_datasets,

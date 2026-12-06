@@ -9,6 +9,7 @@ import requests
 from cde_harvester.core.errors import HASH_CKAN_UNAVAILABLE
 from cde_harvester.core.schemas import DatasetSchema
 from cde_harvester.sources.ckan.create_ckan_erddap_link import (
+    ckan_ids_by_dataset,
     ckan_sources,
     erddap_join_key,
     get_ckan_records,
@@ -21,6 +22,7 @@ from cde_harvester.sources.ckan.create_ckan_obis_link import (
     ipt_resource_key,
 )
 from cde_harvester.sources.ckan.state import PREVIOUS_CKAN_COLUMNS, load_previous_ckan
+from cde_harvester.sources.erddap.state import hashes_with_current_links
 from conftest import (
     CKAN_EMPTY_RESPONSE,
     CKAN_PACKAGE_SEARCH_RESPONSE,
@@ -148,6 +150,11 @@ class TestErddapJoinKey:
     def test_scheme_case_and_trailing_slash_ignored(self):
         assert erddap_join_key("http://ERDDAP.amundsenscience.com/erddap/") == erddap_join_key(
             "https://erddap.amundsenscience.com/erddap"
+        )
+
+    def test_former_url_joins_the_moved_server(self):
+        assert erddap_join_key("https://cioosatlantic.ca/erddap") == erddap_join_key(
+            "https://erddap.cioosatlantic.ca/erddap"
         )
 
 
@@ -531,3 +538,31 @@ class TestCkanSources:
 
     def test_no_owner_no_sources(self):
         assert ckan_sources({"xml_location_url": HAKAI_XML}) == []
+
+
+class TestCkanIdsByDataset:
+    def test_keeps_only_this_servers_links_whatever_the_scheme(self):
+        df = pd.DataFrame({
+            "erddap_url": ["http://erddap.a.ca/erddap", "https://erddap.b.ca/erddap"],
+            "dataset_id": ["ds1", "ds2"],
+            "ckan_id": ["rec1", "rec2"],
+        })
+        assert ckan_ids_by_dataset(df, "https://erddap.a.ca/erddap/") == {"ds1": "rec1"}
+
+    @pytest.mark.parametrize("df", [None, pd.DataFrame()])
+    def test_unknown_catalogue_is_none(self, df):
+        assert ckan_ids_by_dataset(df, "https://erddap.a.ca/erddap") is None
+
+
+class TestHashesWithCurrentLinks:
+    ROWS = [("same", "h1", "rec1"), ("relinked", "h2", "old"), ("linked_now", "h3", None),
+            ("unlinked", "h4", None)]
+
+    def test_drops_datasets_whose_link_changed(self):
+        ckan_ids = {"same": "rec1", "relinked": "new", "linked_now": "rec3"}
+        assert hashes_with_current_links(self.ROWS, ckan_ids) == {"same": "h1", "unlinked": "h4"}
+
+    def test_unknown_catalogue_keeps_every_hash(self):
+        assert hashes_with_current_links(self.ROWS, None) == {
+            "same": "h1", "relinked": "h2", "linked_now": "h3", "unlinked": "h4",
+        }
