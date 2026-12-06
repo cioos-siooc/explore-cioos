@@ -2,7 +2,7 @@
   {
     "name": "CIOOS Atlantic",
     "hasObis": false,
-    "erddapServers": ["https://cioosatlantic.ca/erddap"]
+    "erddapServers": ["https://erddap.cioosatlantic.ca/erddap"]
   },
   {
     "name": "CIOOS Pacific",
