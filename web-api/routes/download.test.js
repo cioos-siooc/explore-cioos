@@ -227,3 +227,50 @@ test("defaults to CSV and passes each dataset's matched feature IDs and metadata
   assert.match(db.queries[0], /d\.table_variables/);
   assert.match(db.queries[1], /"format":"csv"/);
 });
+
+const LINK_ROW = {
+  pk: 7,
+  dataset_id: "ios_ctd_profiles",
+  title: "IOS CTD Profiles",
+  source_type: null,
+  erddap_server_url: "https://data.cioospacific.ca/erddap",
+  cdm_data_type: "Profile",
+  has_depth: true,
+};
+
+test("GET /download/links carries the request's time filter into each source link", async () => {
+  shapeQuery.queueResult([LINK_ROW]);
+
+  const res = await agent
+    .get("/download/links")
+    .query({ timeMin: "2020-01-01", format: "nc" });
+
+  assert.equal(res.status, 200);
+  assert.equal(res.body.length, 1);
+  assert.equal(
+    res.body[0].url,
+    "https://data.cioospacific.ca/erddap/tabledap/ios_ctd_profiles.nc?&time%3E=2020-01-01T00%3A00%3A00Z",
+  );
+  assert.equal(shapeQuery.calls[0].query.timeMin, "2020-01-01");
+});
+
+test("GET /download/links rejects an unknown format", async () => {
+  const res = await agent.get("/download/links").query({ format: "xls" });
+  assert.equal(res.status, 400);
+});
+
+test("GET /download/links.csv adds each dataset's citation", async () => {
+  shapeQuery.queueResult([LINK_ROW]);
+  db.queueRaw([
+    { pk: 7, dataset_id: "ios_ctd_profiles", title: "IOS CTD", metadata: {} },
+  ]);
+
+  const res = await agent.get("/download/links.csv").query({ lang: "fr" });
+
+  assert.equal(res.status, 200);
+  assert.match(res.headers["content-type"], /^text\/csv/);
+  assert.match(res.headers["content-disposition"], /attachment/);
+  const [, row] = res.text.trim().split("\n");
+  assert.ok(row.startsWith('"ios_ctd_profiles","IOS CTD Profiles","erddap"'));
+  assert.ok(row.endsWith(',"IOS CTD."'));
+});
