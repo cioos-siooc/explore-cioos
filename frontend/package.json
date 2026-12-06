@@ -15,6 +15,7 @@
     "@fontsource/quicksand": "^5.3.0",
     "@fontsource/sora": "^5.3.0",
     "@mapbox/mapbox-gl-draw": "^1.5.2",
+    "@marsidev/react-turnstile": "1.6.4",
     "@sentry/react": "^11.16.0",
     "@turf/bbox": "^7.4.0",
     "@turf/bbox-polygon": "^7.4.0",

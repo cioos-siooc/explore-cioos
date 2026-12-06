@@ -6,6 +6,9 @@ jest.mock("../../utils/redis", () => ({
   connect: jest.fn().mockRejectedValue(new Error("no redis")),
 }));
 jest.mock("../../utils/shapeQuery");
+jest.mock("../../utils/turnstile", () => ({
+  verifyTurnstile: jest.fn().mockResolvedValue(true),
+}));
 
 jest.mock("../../utils/dbFilter", () =>
   jest.fn(() => ({
@@ -34,7 +37,7 @@ const MATCHING_DATASETS = [
   },
 ];
 
-const EMAIL = { email: "user@example.com" };
+const BODY = { email: "user@example.com", turnstileToken: "turnstile-token" };
 
 const BASE_QUERY = {
   latMin: "45",
@@ -57,7 +60,7 @@ describe("POST /download — happy path", () => {
     const res = await request(app)
       .post("/download")
       .query(BASE_QUERY)
-      .send(EMAIL);
+      .send(BODY);
     expect(res.status).toBe(200);
   });
 
@@ -65,12 +68,12 @@ describe("POST /download — happy path", () => {
     const res = await request(app)
       .post("/download")
       .query(BASE_QUERY)
-      .send(EMAIL);
+      .send(BODY);
     expect(res.body).toHaveProperty("count", 1);
   });
 
   it("inserts a row into cde.download_jobs", async () => {
-    await request(app).post("/download").query(BASE_QUERY).send(EMAIL);
+    await request(app).post("/download").query(BASE_QUERY).send(BODY);
     const qb = db.mock.results.find((r) => r.value?.insert);
     expect(qb?.value?.insert).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -85,7 +88,7 @@ describe("POST /download — happy path", () => {
     await request(app)
       .post("/download")
       .query(BASE_QUERY)
-      .send({ email: "Someone@DFO-MPO.gc.ca" });
+      .send({ ...BODY, email: "Someone@DFO-MPO.gc.ca" });
     const qb = db.mock.results.find((r) => r.value?.insert);
     expect(qb?.value?.insert).toHaveBeenCalledWith(
       expect.objectContaining({ email_domain: "dfo-mpo.gc.ca" }),
@@ -103,7 +106,7 @@ describe("POST /download — happy path", () => {
     const res = await request(app)
       .post("/download")
       .query(BASE_QUERY)
-      .send(EMAIL);
+      .send(BODY);
     expect(res.status).toBe(200);
     expect(insertMock).not.toHaveBeenCalled();
   });
@@ -114,7 +117,7 @@ describe("POST /download — shape validation", () => {
     const res = await request(app)
       .post("/download")
       .query({ latMin: "45" })
-      .send(EMAIL);
+      .send(BODY);
     expect(res.status).toBe(400);
   });
 
@@ -122,12 +125,12 @@ describe("POST /download — shape validation", () => {
     const res = await request(app)
       .post("/download")
       .query({ latMin: "45", latMax: "55", lonMin: "-130" }) // missing lonMax
-      .send(EMAIL);
+      .send(BODY);
     expect(res.status).toBe(400);
   });
 
   it("accepts request with no shape (all filters optional)", async () => {
-    const res = await request(app).post("/download").send(EMAIL);
+    const res = await request(app).post("/download").send(BODY);
     expect(res.status).toBe(200);
   });
 
@@ -142,7 +145,7 @@ describe("POST /download — shape validation", () => {
     const res = await request(app)
       .post("/download")
       .query({ polygon })
-      .send(EMAIL);
+      .send(BODY);
     expect(res.status).toBe(200);
   });
 });
@@ -153,7 +156,7 @@ describe("POST /download — error handling", () => {
     const res = await request(app)
       .post("/download")
       .query(BASE_QUERY)
-      .send(EMAIL);
+      .send(BODY);
     expect(res.status).toBe(500);
     expect(res.body).toHaveProperty("error");
   });

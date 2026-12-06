@@ -138,6 +138,9 @@ services:
       # The commit the download script pins the downloader to (deploy.yml and
       # Coolify set it); unset, scripts track development-v2.
       SOURCE_COMMIT: ${SOURCE_COMMIT:-}
+      # Unset falls back to Cloudflare's always-pass test secret: fine locally,
+      # no protection in production. Pairs with the frontend's TURNSTILE_SITE_KEY.
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-1x0000000000000000000000000000000AA}
     expose:
       - "5000"
     depends_on:
@@ -205,6 +208,8 @@ services:
         # Needed at BUILD time here (vite bakes it in), not at runtime.
         SENTRY_DSN: ${SENTRY_DSN:-}
         ENVIRONMENT: ${ENVIRONMENT:-}
+        # Public, baked in like SENTRY_DSN; empty uses Cloudflare's test key.
+        TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
         # Optional: sourcemap upload + release tagging. Empty ORG/PROJECT/
         # RELEASE leave the Sentry plugin inert; see .env.sample.
         SENTRY_RELEASE: ${SENTRY_RELEASE:-}

@@ -44,7 +44,11 @@ console.log("Submitting download request:", url);
 const response = await fetch(url, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ email: "ci@example.invalid" }),
+  // The dummy token is the only one Cloudflare's test secret (compose default) accepts.
+  body: JSON.stringify({
+    email: "ci@example.invalid",
+    turnstileToken: "XXXX.DUMMY.TOKEN.XXXX",
+  }),
 });
 assert.equal(response.ok, true, `${url} returned HTTP ${response.status}`);
 const result = await response.json();

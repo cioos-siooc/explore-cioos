@@ -1,4 +1,5 @@
 const test = require("node:test");
+const { mock } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const Module = require("node:module");
@@ -14,6 +15,11 @@ const ROOT = path.join(__dirname, "..");
 const knex = require("knex")({ client: "pg" });
 
 const captured = [];
+
+// /download verifies its Turnstile token with Cloudflare before any SQL.
+mock.method(globalThis, "fetch", async () => ({
+  json: async () => ({ success: true }),
+}));
 
 function fakeDb(...args) {
   return knex(...args);
@@ -84,7 +90,7 @@ async function sqlFrom(name, query = {}) {
   captured.length = 0;
   const req = {
     query,
-    body: { email: "a@b.c" },
+    body: { email: "a@b.c", turnstileToken: "token" },
     params: { z: "6", x: "20", y: "20" },
   };
   await handlerFor(name)(req, noopRes(), () => {});

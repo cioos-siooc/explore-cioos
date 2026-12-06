@@ -8,6 +8,7 @@ import {
   Laptop,
   Map,
   PersonCheck,
+  Robot,
   ShieldLock,
 } from "react-bootstrap-icons";
 
@@ -15,11 +16,13 @@ import HelpModal from "../../ui/HelpModal.jsx";
 import { useUI } from "../../../state/ui/UIProvider.jsx";
 
 // Required under Quebec's Law 25 and EU ePrivacy. Keep in step with
-// usePersistentState, sentry.js, index.html, regionSearch.js and the
+// usePersistentState, sentry.js, index.html, regionSearch.js, DownloadPanel's
+// Turnstile widget and the
 // scheduler's email retention.
 const SECTIONS = [
   { key: "device", Icon: Laptop },
   { key: "email", Icon: Envelope },
+  { key: "verification", Icon: Robot },
   { key: "errors", Icon: Bug },
   { key: "analytics", Icon: BarChartLine },
   { key: "map", Icon: Map },
@@ -34,6 +37,7 @@ const LINKS = {
   guidelines: link("https://cioos.ca/privacy-guidelines/"),
   google: link("https://policies.google.com/privacy"),
   sentry: link("https://sentry.io/privacy/"),
+  cloudflare: link("https://www.cloudflare.com/turnstile-privacy-policy/"),
   nrcan: link("https://natural-resources.canada.ca/corporate/terms-conditions"),
 };
 

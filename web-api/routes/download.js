@@ -10,13 +10,15 @@ const createDBFilter = require("../utils/dbFilter");
 const { getShapeQuery } = require("../utils/shapeQuery");
 const { polygonJSONToWKT } = require("../utils/polygon");
 const { pipeline } = require("../utils/routePipeline");
+const { verifyTurnstile } = require("../utils/turnstile");
 const {
   erddapVisible,
   obisVisible,
   TRAJECTORY_COVERAGE_FROM,
 } = require("../utils/selection");
 
-// The email rides in the JSON body so it never reaches access logs or traces.
+// The email and Turnstile token ride in the JSON body so they never reach
+// access logs or traces.
 
 // The downloader clips the first four to a polygon; ERDDAP's other file types
 // pass through over the polygon's bounding box (RAW_FORMATS in
@@ -81,9 +83,12 @@ const DOWNLOADER_URL = `https://github.com/cioos-siooc/explore-cioos/archive/${D
  *         application/json:
  *           schema:
  *             type: object
- *             required: [email]
+ *             required: [email, turnstileToken]
  *             properties:
  *               email: { type: string, format: email }
+ *               turnstileToken:
+ *                 type: string
+ *                 description: Single-use Cloudflare Turnstile token from the Data Explorer's download form.
  *     parameters:
  *       - in: query
  *         name: polygon
@@ -133,6 +138,10 @@ const DOWNLOADER_URL = `https://github.com/cioos-siooc/explore-cioos/archive/${D
  *                   type: integer
  *       400:
  *         description: Validation error
+ *       403:
+ *         description: Turnstile verification failed
+ *       503:
+ *         description: Turnstile verification service unavailable
  */
 // The datasets matching the selection (null when none) and the query the
 // downloader reads.
@@ -256,6 +265,7 @@ router.post(
     shape: true,
     checks: [
       body("email").isEmail(),
+      body("turnstileToken").isString().notEmpty(),
       check("lang").isIn(["en", "fr"]).optional(),
       check("format").isIn(FORMATS).optional(),
       check("obisFormat").isIn(OBIS_FORMATS).optional(),
@@ -263,7 +273,9 @@ router.post(
     cacheFor: null,
   }),
   async (req, res) => {
-    const { email } = req.body;
+    const { email, turnstileToken } = req.body;
+    if (!(await verifyTurnstile(turnstileToken)))
+      return res.status(403).json({ error: "Verification failed" });
 
     const shapeQueryResponse = await getShapeQuery(req.query, true, false);
     const estimateTotalSize = shapeQueryResponse.reduce(
