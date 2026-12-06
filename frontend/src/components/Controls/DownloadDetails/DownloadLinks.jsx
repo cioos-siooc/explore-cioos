@@ -3,15 +3,17 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FiletypeCsv } from "react-bootstrap-icons";
 
+import { useDownload } from "../../../state/download/DownloadProvider.jsx";
 import { useTips } from "../../../state/tips/TipsProvider.jsx";
 import reportError from "../../../state/reportError.js";
 import { server } from "../../../config.js";
-import { downloadTextFile, linksToCsv } from "../../../downloadLinks.js";
+import { downloadTextFile } from "../../../downloadLinks.js";
 import "./styles.css";
 
 // The raw source links, each flagged with the download filters it leaves out.
 export default function DownloadLinks({ count, links, polygonFiltered }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
+  const { downloadQuery } = useDownload();
   const { tipHighlight } = useTips();
   const [state, setState] = useState();
 
@@ -28,15 +30,16 @@ export default function DownloadLinks({ count, links, polygonFiltered }) {
   async function saveCsv() {
     setState("loading");
     try {
-      const pks = links.map((link) => link.pk).join(",");
       const response = await fetch(
-        `${server}/datasets/citations?datasetPKs=${pks}&lang=${i18n.language}`,
+        `${server}/download/links.csv?${downloadQuery(
+          links.map((link) => link.pk),
+        )}`,
       );
-      if (!response.ok) throw new Error(`citations failed: ${response.status}`);
+      if (!response.ok) throw new Error(`links CSV failed: ${response.status}`);
       const day = new Date().toISOString().slice(0, 10);
       downloadTextFile(
         `cioos-datasets-${day}.csv`,
-        linksToCsv(links, await response.json()),
+        await response.text(),
         "text/csv",
       );
       setState();

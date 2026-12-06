@@ -3,79 +3,53 @@ import { screen, waitFor } from "@testing-library/react";
 import * as React from "react";
 
 import { renderWithProviders } from "../../../test/renderWithProviders.jsx";
+import { installMockFetch } from "../../../test/mockFetch.js";
 import DownloadLinks from "./DownloadLinks.jsx";
-import {
-  buildDownloadLinks,
-  downloadConstraints,
-} from "../../../downloadLinks.js";
-
-const erddapRow = {
+// As GET /download/links answers (web-api/utils/downloadLinks.js).
+const erddapLink = {
   pk: 1,
-  dataset_id: "ios_ctd_profiles",
+  datasetId: "ios_ctd_profiles",
   title: "IOS CTD Profiles",
-  source_type: "erddap",
-  erddap_server_url: "https://data.cioospacific.ca/erddap",
-  cdm_data_type: "Profile",
-  has_depth: true,
-  ckan_url: "https://catalogue.cioos.ca/dataset/ff21-4d1e",
+  source: "erddap",
+  format: "csv",
+  url: "https://data.cioospacific.ca/erddap/tabledap/ios_ctd_profiles.csv?&time%3E=2020-01-01T00%3A00%3A00Z",
+  unapplied: [],
+  recordUrl: null,
+  ckanUrl: "https://catalogue.cioos.ca/dataset/ff21-4d1e",
 };
 
-const obisRow = {
+const obisLink = {
   pk: 2,
-  dataset_id: "5422689c",
+  datasetId: "5422689c",
   title: "Some occurrences",
-  source_type: "obis",
-  erddap_server_url: "https://obis.org",
-  cdm_data_type: "Point",
-  erddap_url: "https://obis.org/dataset/5422689c",
-  archive_url: "https://ipt.example.org/archive.do?r=occurrences",
+  source: "obis",
+  format: "dwca",
+  url: "https://ipt.example.org/archive.do?r=occurrences",
+  unapplied: ["time", "depth"],
+  recordUrl: "https://obis.org/dataset/5422689c",
+  ckanUrl: null,
 };
 
-const query = {
-  startDate: "2020-01-01",
-  endDate: "2020-12-31",
-  startDepth: 0,
-  endDepth: 100,
-};
+const CSV = '"dataset_id"\n"ios_ctd_profiles"\n"5422689c"\n';
 
-const citations = [
-  {
-    pk: 1,
-    license: "CC-BY 4.0",
-    license_url: "https://cc.org/by/4.0",
-    citation: "IOS (2020). CTD.",
-  },
-];
+let csvResponse;
 
 // Replaces the setup file's global createObjectURL stub with one that keeps
 // the Blob it was given.
 let saved;
 
-// Stands in for DownloadDetails, which builds the links from the package
-// format and the time/depth/polygon switches.
-function Harness({
-  rows = [erddapRow, obisRow],
+function open({
+  links = [erddapLink, obisLink],
   polygonFiltered = false,
-  filtered = true,
-}) {
-  const constraints = downloadConstraints({
-    query,
-    byTime: filtered,
-    byDepth: filtered,
-    byPolygon: polygonFiltered,
-  });
-  const links = buildDownloadLinks(rows, "csv", constraints);
-  return (
+} = {}) {
+  return renderWithProviders(
     <DownloadLinks
-      count={rows.length}
+      count={links.length}
       links={links}
       polygonFiltered={polygonFiltered}
-    />
+    />,
+    { providers: "app" },
   );
-}
-
-function open(props = {}) {
-  return renderWithProviders(<Harness {...props} />);
 }
 
 const csvButton = () => screen.getByRole("button", { name: /dataset list/i });
@@ -88,9 +62,16 @@ describe("DownloadLinks", () => {
       saved.push(blob);
       return "blob:test";
     });
+    csvResponse = () => new Response(CSV);
+    installMockFetch();
+    const fixtures = fetch;
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify(citations))),
+      vi.fn(async (input, init) =>
+        String(input).includes("/download/links.csv")
+          ? csvResponse()
+          : fixtures(input, init),
+      ),
     );
   });
 
@@ -99,29 +80,21 @@ describe("DownloadLinks", () => {
     vi.unstubAllGlobals();
   });
 
-  it("saves a CSV of each dataset's download, record, catalogue page, licence and citation", async () => {
+  it("saves the API's CSV of the selected datasets' links and citations", async () => {
     const { user } = open();
     await user.click(csvButton());
 
     await waitFor(() => expect(saved).toHaveLength(1));
-    expect(fetch.mock.calls[0][0]).toMatch(
-      /\/datasets\/citations\?datasetPKs=1,2&lang=\w+$/,
-    );
-    const [header, erddap, obis] = (await saved[0].text()).trim().split("\n");
-    expect(header).toContain(
-      '"download_url","filters_not_applied","record_url","catalogue_url","license"',
-    );
-    expect(erddap).toContain("/tabledap/ios_ctd_profiles.csv?&time%3E=");
-    expect(erddap).toContain('"CC-BY 4.0","https://cc.org/by/4.0"');
-    expect(erddap).toContain('"IOS (2020). CTD."');
-    expect(obis).toContain(
-      '"https://ipt.example.org/archive.do?r=occurrences","time depth","https://obis.org/dataset/5422689c"',
-    );
-    expect(obis).not.toContain("api.obis.org");
+    const asked = fetch.mock.calls
+      .map(([url]) => new URL(url, "http://localhost"))
+      .find((url) => url.pathname.endsWith("/download/links.csv"));
+    expect(asked.searchParams.get("datasetPKs")).toBe("1,2");
+    expect(asked.searchParams.get("lang")).toMatch(/^(en|fr)$/);
+    expect(await saved[0].text()).toBe(CSV);
   });
 
-  it("saves nothing and says so when the citations can't be fetched", async () => {
-    fetch.mockResolvedValueOnce(new Response("", { status: 500 }));
+  it("saves nothing and says so when the CSV can't be fetched", async () => {
+    csvResponse = () => new Response("", { status: 500 });
     const { user } = open();
     await user.click(csvButton());
 
@@ -137,24 +110,24 @@ describe("DownloadLinks", () => {
   });
 
   it("says what the links could not carry", () => {
-    open({ rows: [{ ...erddapRow, has_depth: false }, obisRow] });
+    open({ links: [{ ...erddapLink, unapplied: ["depth"] }, obisLink] });
     expect(panel()).toHaveTextContent(/no depth variable/i);
     expect(panel()).toHaveTextContent(/whole Darwin Core Archive/i);
   });
 
   it("says nothing of OBIS archives when no filter subsets the request", () => {
-    open({ rows: [obisRow], filtered: false });
+    open({ links: [{ ...obisLink, unapplied: [] }] });
     expect(panel()).not.toHaveTextContent(/filters aren.t applied/i);
   });
 
   it("stays quiet about filters that were carried in full", () => {
-    open({ rows: [erddapRow] });
+    open({ links: [erddapLink] });
     expect(panel()).not.toHaveTextContent(/depth variable/i);
     expect(panel()).not.toHaveTextContent(/filters aren.t applied/i);
   });
 
   it("has nothing to offer for an empty selection", () => {
-    open({ rows: [] });
+    open({ links: [] });
     expect(panel()).toHaveTextContent("No datasets selected");
     expect(csvButton()).toBeDisabled();
   });

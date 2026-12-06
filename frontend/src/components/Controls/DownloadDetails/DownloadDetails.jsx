@@ -27,10 +27,6 @@ import {
   defaultStartDepth,
 } from "../../config.js";
 import { server } from "../../../config.js";
-import {
-  buildDownloadLinks,
-  downloadConstraints,
-} from "../../../downloadLinks.js";
 import reportError from "../../../state/reportError.js";
 import "./styles.css";
 
@@ -55,7 +51,7 @@ export default function DownloadDetails({
 }) {
   const { t, i18n } = useTranslation();
   const { areaPlace } = useSelection();
-  const { packageFormat } = useDownload();
+  const { downloadQuery } = useDownload();
   const [pointsData, setPointsData] = useState(
     pointsToReview
       // Griddap is metadata-only and must never reach the estimate/queue flow.
@@ -279,25 +275,29 @@ export default function DownloadDetails({
   ).length;
 
   const polygonFiltered = Boolean(polygon?.length && filterDownloadByPolygon);
-  const constraints = useMemo(
-    () =>
-      downloadConstraints({
-        query,
-        byTime: filterDownloadByTime,
-        byDepth: filterDownloadByDepth,
-        byPolygon: polygonFiltered,
-      }),
-    [query, filterDownloadByTime, filterDownloadByDepth, polygonFiltered],
-  );
-  const linkByPk = useMemo(
-    () =>
-      new Map(
-        buildDownloadLinks(pointsData, packageFormat, constraints).map(
-          (link) => [link.pk, link],
-        ),
-      ),
-    [pointsData, packageFormat, constraints],
-  );
+  // Built by the API, which agents read too, so the panel and
+  // /download/links.csv can't disagree.
+  const linksUrl = `${server}/download/links?${downloadQuery(
+    pointsData.map((point) => point.pk),
+  )}`;
+  const [linkByPk, setLinkByPk] = useState(new Map());
+  useEffect(() => {
+    let cancelled = false;
+    fetch(linksUrl)
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`download links failed: ${response.status}`);
+        }
+        return response.json();
+      })
+      .then((list) => {
+        if (!cancelled) setLinkByPk(new Map(list.map((l) => [l.pk, l])));
+      })
+      .catch((error) => reportError("download links failed", error));
+    return () => {
+      cancelled = true;
+    };
+  }, [linksUrl]);
   const links = useMemo(
     () =>
       linkableDatasets.map((point) => linkByPk.get(point.pk)).filter(Boolean),
