@@ -1,4 +1,5 @@
 const test = require("node:test");
+const { mock } = require("node:test");
 const assert = require("node:assert/strict");
 
 const shapeQueryStub = require("../test/shapeQueryStub");
@@ -8,13 +9,22 @@ const shapeQuery = shapeQueryStub.install();
 const { createTestApp } = require("../test/testApp");
 const { agent, db, resetCache } = createTestApp();
 
+// Cloudflare's siteverify answer for the request's Turnstile token.
+let siteverify;
+
 test.beforeEach(() => {
   db.reset();
   shapeQuery.reset();
   resetCache();
+  siteverify = { success: true };
+  mock.method(globalThis, "fetch", async () => ({
+    json: async () => siteverify,
+  }));
 });
 
-const EMAIL = { email: "diver@example.com" };
+test.afterEach(() => mock.restoreAll());
+
+const BODY = { email: "diver@example.com", turnstileToken: "turnstile-token" };
 
 const VALID_QUERY = {
   latMin: "40",
@@ -30,7 +40,7 @@ test("queues a download job and returns the matched count", async () => {
   ]);
   db.queueRows({}); // the .insert() into cde.download_jobs
 
-  const res = await agent.post("/download").query(VALID_QUERY).send(EMAIL);
+  const res = await agent.post("/download").query(VALID_QUERY).send(BODY);
 
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, { count: 2 });
@@ -41,7 +51,7 @@ test("nothing matched: returns count 0 and never inserts a job", async () => {
   shapeQuery.queueResult([]);
   db.queueRaw([{ json_agg: null }]);
 
-  const res = await agent.post("/download").query(VALID_QUERY).send(EMAIL);
+  const res = await agent.post("/download").query(VALID_QUERY).send(BODY);
 
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, { count: 0 });
@@ -60,23 +70,73 @@ test("a taxon selection with OBIS disabled queues nothing at all, without a bran
       scientificNames: "Gadus morhua",
       includeObis: "false",
     })
-    .send(EMAIL);
+    .send(BODY);
 
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, { count: 0 });
   assert.equal(db.queries.length, 1); // only the aphia lookup, no branch query
 });
 
+test("verifies the Turnstile token with Cloudflare before queueing", async () => {
+  shapeQuery.queueResult([{ pk_url: 1, size: 1000 }]);
+  db.queueRaw([{ json_agg: [{ dataset_id: "obs_270" }] }]);
+  db.queueRows({});
+
+  const res = await agent.post("/download").query(VALID_QUERY).send(BODY);
+
+  assert.equal(res.status, 200);
+  const [url, init] = globalThis.fetch.mock.calls[0].arguments;
+  assert.match(url, /challenges\.cloudflare\.com\/turnstile\/v0\/siteverify/);
+  assert.equal(init.body.get("response"), BODY.turnstileToken);
+});
+
+test("requires a Turnstile token, before any query", async () => {
+  const res = await agent
+    .post("/download")
+    .query(VALID_QUERY)
+    .send({ email: BODY.email });
+
+  assert.equal(res.status, 400);
+  assert.equal(globalThis.fetch.mock.callCount(), 0);
+  assert.equal(db.queries.length, 0);
+});
+
+test("rejects a token Cloudflare refuses, before any query or job", async () => {
+  siteverify = { success: false, "error-codes": ["timeout-or-duplicate"] };
+
+  const res = await agent.post("/download").query(VALID_QUERY).send(BODY);
+
+  assert.equal(res.status, 403);
+  assert.equal(db.queries.length, 0);
+});
+
+test("answers 503 when Cloudflare cannot be reached", async () => {
+  globalThis.fetch.mock.mockImplementation(async () => {
+    throw new Error("connect ETIMEDOUT");
+  });
+  const error = console.error;
+  console.error = () => {};
+  try {
+    const res = await agent.post("/download").query(VALID_QUERY).send(BODY);
+    assert.equal(res.status, 503);
+  } finally {
+    console.error = error;
+  }
+  assert.equal(db.queries.length, 0);
+});
+
 test("requires a valid email", async () => {
   const res = await agent
     .post("/download")
     .query(VALID_QUERY)
-    .send({ email: "not-an-email" });
+    .send({ ...BODY, email: "not-an-email" });
   assert.equal(res.status, 400);
 });
 
 test("ignores an email in the query string — it belongs in the body", async () => {
-  const res = await agent.post("/download").query({ ...VALID_QUERY, ...EMAIL });
+  const res = await agent
+    .post("/download")
+    .query({ ...VALID_QUERY, email: BODY.email });
   assert.equal(res.status, 400);
 });
 
@@ -88,12 +148,12 @@ test("keeps the email out of the log line", async () => {
   const log = console.log;
   console.log = (...args) => logged.push(args.join(" "));
   try {
-    await agent.post("/download").query(VALID_QUERY).send(EMAIL);
+    await agent.post("/download").query(VALID_QUERY).send(BODY);
   } finally {
     console.log = log;
   }
   assert.ok(logged.length > 0);
-  assert.ok(logged.every((line) => !line.includes(EMAIL.email)));
+  assert.ok(logged.every((line) => !line.includes(BODY.email)));
 });
 
 // shapeValidators() treats no shape at all as a valid, unbounded selection;
@@ -101,7 +161,7 @@ test("keeps the email out of the log line", async () => {
 test("with no shape at all, still accepted — queues against an unbounded selection", async () => {
   shapeQuery.queueResult([]);
   db.queueRaw([{ json_agg: null }]);
-  const res = await agent.post("/download").send(EMAIL);
+  const res = await agent.post("/download").send(BODY);
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, { count: 0 });
 });
@@ -110,7 +170,7 @@ test("rejects a half-specified bounding box", async () => {
   const res = await agent
     .post("/download")
     .query({ latMin: "40", latMax: "50" })
-    .send(EMAIL);
+    .send(BODY);
   assert.equal(res.status, 400);
 });
 
@@ -118,13 +178,13 @@ test("is never cached — two identical requests both queue a job", async () => 
   shapeQuery.queueResult([{ pk_url: 1, size: 1000 }]);
   db.queueRaw([{ json_agg: [{ dataset_id: "obs_270" }] }]);
   db.queueRows({});
-  const first = await agent.post("/download").query(VALID_QUERY).send(EMAIL);
+  const first = await agent.post("/download").query(VALID_QUERY).send(BODY);
   assert.equal(first.status, 200);
 
   shapeQuery.queueResult([{ pk_url: 1, size: 1000 }]);
   db.queueRaw([{ json_agg: [{ dataset_id: "obs_270" }] }]);
   db.queueRows({});
-  const second = await agent.post("/download").query(VALID_QUERY).send(EMAIL);
+  const second = await agent.post("/download").query(VALID_QUERY).send(BODY);
   assert.equal(second.status, 200);
   assert.deepEqual(second.body, { count: 1 });
 });
@@ -133,7 +193,7 @@ test("rejects an unknown output format", async () => {
   const res = await agent
     .post("/download")
     .query({ ...VALID_QUERY, format: "xlsx" })
-    .send(EMAIL);
+    .send(BODY);
   assert.equal(res.status, 400);
 });
 
@@ -141,7 +201,7 @@ test("rejects an OBIS format OBIS has no rendition of", async () => {
   const res = await agent
     .post("/download")
     .query({ ...VALID_QUERY, obisFormat: "nccf" })
-    .send(EMAIL);
+    .send(BODY);
   assert.equal(res.status, 400);
 });
 
@@ -153,7 +213,7 @@ test("queues the OBIS format beside the ERDDAP one, not as a filter", async () =
   await agent
     .post("/download")
     .query({ ...VALID_QUERY, format: "nccf", obisFormat: "parquet" })
-    .send(EMAIL);
+    .send(BODY);
 
   const insert = db.queries[1];
   assert.match(insert, /"format":"nccf","obis_format":"parquet"/);
@@ -169,7 +229,7 @@ test("queues the chosen format and the filters as sent, without the email", asyn
   await agent
     .post("/download")
     .query({ ...VALID_QUERY, format: "nccf", eovs: "seaSurfaceTemperature" })
-    .send(EMAIL);
+    .send(BODY);
 
   const insert = db.queries[1];
   assert.match(insert, /"format":"nccf"/);
@@ -182,7 +242,7 @@ test("gives each job a full random UUID, which names its archive", async () => {
   db.queueRaw([{ json_agg: [{ dataset_id: "obs_270" }] }]);
   db.queueRows({});
 
-  await agent.post("/download").query(VALID_QUERY).send(EMAIL);
+  await agent.post("/download").query(VALID_QUERY).send(BODY);
 
   assert.match(
     db.queries[1],
@@ -204,7 +264,7 @@ test("links the package back to the selection in the Data Explorer", async () =>
       lang: "fr",
       format: "nccf",
     })
-    .send(EMAIL);
+    .send(BODY);
 
   const url = new URL(db.queries[1].match(/"explorer_url":"([^"]+)"/)[1]);
   assert.equal(url.origin + url.pathname, "http://localhost:8098/");
@@ -220,7 +280,7 @@ test("defaults to CSV and passes each dataset's matched feature IDs and metadata
   db.queueRaw([{ json_agg: [{ dataset_id: "obs_270" }] }]);
   db.queueRows({});
 
-  await agent.post("/download").query(VALID_QUERY).send(EMAIL);
+  await agent.post("/download").query(VALID_QUERY).send(BODY);
 
   assert.match(db.queries[0], /AS feature_ids/);
   assert.match(db.queries[0], /d\.metadata/);
