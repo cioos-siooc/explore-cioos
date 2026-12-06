@@ -319,7 +319,7 @@ const DRAW_UPDATE_DEBOUNCE_MS = 300;
 // Hit-testing and re-filtering the hover layers on every frame of a sweep
 // trailed the cursor, and flashed a chip on every cell; wait for the cursor
 // to rest.
-const HOVER_DEBOUNCE_MS = 350;
+const HOVER_DEBOUNCE_MS = 250;
 // Zoomed in, one or two cells are often all there is; falling back to the
 // catalogue-wide domain painted them pale. generateColorStops gives a
 // one-value range a mid shade.
