@@ -150,6 +150,11 @@ class TestErddapJoinKey:
             "https://erddap.amundsenscience.com/erddap"
         )
 
+    def test_former_url_joins_the_moved_server(self):
+        assert erddap_join_key("https://cioosatlantic.ca/erddap") == erddap_join_key(
+            "https://erddap.cioosatlantic.ca/erddap"
+        )
+
 
 def _record(ckan_id, *urls):
     return {

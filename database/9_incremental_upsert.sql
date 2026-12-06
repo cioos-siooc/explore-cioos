@@ -324,9 +324,11 @@ $$ LANGUAGE plpgsql;
 -- A harvest run fully enumerates each source it touches: every dataset lands in
 -- temp_datasets, temp_verified or temp_skipped_datasets, so a covered source's
 -- row in none of them is gone upstream. A NO_PROFILES_FOUND skip is not
--- protection (it would count in /datasets with nothing on the map), but its
--- skipped_datasets row is kept so the reason stays on record. Sources absent
--- from this run are never touched, so per-source harvesters prune only their own.
+-- protection (it would count in /datasets with nothing on the map), nor is an
+-- INGEST_FLAG_FALSE opt-out (data harvested before the flag was set must go),
+-- but their skipped_datasets rows are kept so the reason stays on record.
+-- Sources absent from this run are never touched, so per-source harvesters
+-- prune only their own.
 --
 -- Guard: if more than max_fraction of a source's datasets would vanish at once,
 -- that smells like partial enumeration; the source is skipped with a WARNING.
@@ -361,7 +363,8 @@ BEGIN
                     WHERE v.dataset_id = d.dataset_id AND v.erddap_url = d.erddap_url)
     AND NOT EXISTS (SELECT 1 FROM temp_skipped_datasets s
                     WHERE s.dataset_id = d.dataset_id AND s.erddap_url = d.erddap_url
-                      AND s.reason_code IS DISTINCT FROM 'NO_PROFILES_FOUND');
+                      AND COALESCE(s.reason_code, '')
+                          NOT IN ('NO_PROFILES_FOUND', 'INGEST_FLAG_FALSE'));
 
   FOR src IN SELECT erddap_url, count(*) AS n_stale
              FROM _prune_candidates GROUP BY erddap_url

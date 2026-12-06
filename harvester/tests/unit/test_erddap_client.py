@@ -237,6 +237,19 @@ class TestCroissantVersionGate:
         assert before != after
 
 
+class TestMovedServerFingerprint:
+    def test_hash_survives_the_move(self):
+        def doc(host):
+            return {
+                "url": "https://erddap.cioosatlantic.ca/erddap/tabledap/ds1.html",
+                "distribution": [{"@type": "cr:FileObject",
+                                  "contentUrl": f"https://{host}/erddap/files/ds1.manifest"}],
+            }
+        assert client._croissant_digest(doc("erddap.cioosatlantic.ca")) == client._croissant_digest(
+            doc("cioosatlantic.ca")
+        )
+
+
 class TestDatabaseBackedFingerprint:
     """No file list: only a finished deployment's Croissant is trusted."""
 

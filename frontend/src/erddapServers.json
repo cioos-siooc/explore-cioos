@@ -15,7 +15,8 @@
     "label_fr": "SmartAtlantic"
   },
   {
-    "url": "https://cioosatlantic.ca/erddap",
+    "url": "https://erddap.cioosatlantic.ca/erddap",
+    "formerUrls": ["https://cioosatlantic.ca/erddap"],
     "label_en": "CIOOS Atlantic",
     "label_fr": "SIOOC Atlantique"
   },

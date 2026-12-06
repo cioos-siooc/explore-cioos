@@ -9,6 +9,7 @@ import {
   coverPadding,
   createDataFilterQueryString,
   createSelectionQueryString,
+  datasetMatchesUrlKey,
   escapeHtml,
   filterOptionLabel,
   formatDatasetCount,
@@ -543,6 +544,24 @@ describe("string and count helpers", () => {
     // Before the total is known there is only one number to show.
     expect(formatDatasetCount(3, undefined)).toBe("3");
     expect(formatDatasetCount(1234, 5678, "en")).toBe("1,234 / 5,678");
+  });
+});
+
+describe("datasetMatchesUrlKey", () => {
+  const row = {
+    dataset_id: "ds1",
+    erddap_url: "https://erddap.cioosatlantic.ca/erddap",
+  };
+  const params = (server) => new URLSearchParams({ dataset: "ds1", server });
+
+  it("matches a link shared under a moved server's former URL", () => {
+    expect(datasetMatchesUrlKey(row, params("cioosatlantic-ca-erddap"))).toBe(
+      true,
+    );
+    expect(
+      datasetMatchesUrlKey(row, params("erddap-cioosatlantic-ca-erddap")),
+    ).toBe(true);
+    expect(datasetMatchesUrlKey(row, params("other-erddap"))).toBe(false);
   });
 });
 
