@@ -1,0 +1,55 @@
+# CIOOS Data Explorer
+
+> Map-first search over Canadian ocean observation datasets, harvested from the CIOOS ERDDAP servers, OBIS and the CIOOS CKAN catalogue. It is a discovery index, not a data host: find datasets here, then fetch the data from each dataset's source.
+
+All API routes are plain JSON GETs under `/api` on this host, with no auth. The full OpenAPI spec is at [/api/openapi.json](/api/openapi.json) (browsable at [/api/docs](/api/docs)).
+
+## 1. Look up filter values
+
+- [/api/oceanVariables](/api/oceanVariables): Essential Ocean Variable names for `eovs` (e.g. `subSurfaceTemperature`, `oxygen`, `seaSurfaceSalinity`)
+- [/api/organizations](/api/organizations): organization `pk`s for `organizations`
+- [/api/platforms](/api/platforms): platform names for `platforms`
+- [/api/erddapServers](/api/erddapServers): ERDDAP base URLs for `erddapServers`
+- [/api/obisNodes](/api/obisNodes): OBIS node names for `obisNodes`
+- [/api/catalogues](/api/catalogues): portal and source names for `obisCatalogues` (OBIS records by the catalogue that lists them)
+- `/api/scientificNames?q=cod`: taxa for `scientificNames` (OBIS species occurrences)
+
+## 2. Search
+
+`/api/pointQuery` returns one row per dataset with a feature matching every filter. Lists are comma-separated, and times are ISO 8601. A bounding box takes all four of `latMin,latMax,lonMin,lonMax`, or use `polygon=[[lon,lat],...]`.
+
+```
+/api/pointQuery?eovs=subSurfaceTemperature&timeMin=2020-01-01&timeMax=2020-12-31&latMin=44&latMax=45&lonMin=-64&lonMax=-63
+```
+
+Other filters: `search` (full text; `searchIn=all` adds abstracts and keywords), `depthMin`/`depthMax` (metres, positive down), `organizations`, `platforms`, `realtimeOnly=true`, `includeObis=false`, `exclude*` variants, and `eovsMatch=all`. The spec has the full list.
+
+Useful row fields: `pk`, `dataset_id`, `title`, `source_type` (`obis`, or null for ERDDAP), `cdm_data_type`, `eovs`, `erddap_server_url`, `erddap_url` (source landing page), `ckan_url` (catalogue record), `archive_url` (OBIS), `has_depth`.
+
+## 3. Read metadata and citations
+
+- `/api/datasets/metadata?datasetPKs={pk}`: abstract, contacts, license, keywords and extents for one dataset
+- `/api/datasets/citations?datasetPKs={pk},{pk}`: license and citation text; cite every dataset you use
+- `ckan_url`: the CIOOS catalogue record, the most complete metadata, with schema.org JSON-LD embedded
+
+## 4. Get the data from the source
+
+`/api/download/links` takes the same filters as `/api/pointQuery` (plus `format`, default `csv`) and returns, per dataset, a ready-made `url` to fetch the data from its source. Each link also lists in `unapplied` the filters it can't carry. `/api/download/links.csv` is the same list as CSV with each dataset's licence and citation.
+
+```
+/api/download/links?eovs=subSurfaceTemperature&timeMin=2020-01-01&timeMax=2020-12-31&latMin=44&latMax=45&lonMin=-64&lonMax=-63&format=csv
+```
+
+- **ERDDAP** (`source=erddap`): a tabledap query with the time and depth filters applied. Bounding boxes and polygons are not applied: filter `latitude`/`longitude` yourself, or add `&latitude%3E=44&latitude%3C=45` to the URL. To see the variables first, replace everything from `.csv?` on with `.das`.
+- **OBIS** (`source=obis`): the whole dataset as a Darwin Core Archive. For a subset, use the OBIS API: `https://api.obis.org/v3/occurrence?datasetid={datasetId}`.
+- **Grids** (`cdm_data_type=Grid` in `/pointQuery`) are left out. griddap subsets by index ranges, so start from `erddap_url` or `{erddap_server_url}/griddap/{dataset_id}.das`.
+
+Don't use `POST /api/download`. It queues a package for a person and emails them a link; it isn't meant for automated clients.
+
+## 5. Show the user the map
+
+The app's URL takes the same filter names as the API, so a search can be handed back as a link:
+
+- `/?eovs=subSurfaceTemperature&timeMin=2020-01-01&timeMax=2020-12-31&latMin=44&latMax=45&lonMin=-64&lonMax=-63&lat=44.5&lon=-63.5&zoom=8`
+- One dataset's page: `/?dataset={dataset_id}&server={server}`, where `server` is `erddap_server_url` without its scheme and trailing slash, with `.` and `/` replaced by `-` (e.g. `https://data.cioospacific.ca/erddap` → `data-cioospacific-ca-erddap`).
+- Add `lang=fr` for French.
