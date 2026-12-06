@@ -51,6 +51,12 @@ CACHE_TTL_SECONDS = 12 * 3600
 # reach every dataset, so the next run re-harvests instead of skipping as unchanged.
 HARVEST_VERSION = 4
 
+# Servers that moved, current URL -> former. Croissant contentUrls carry the
+# request host, so without this every hash stored before the move would miss.
+ERDDAP_FORMER_URLS = {
+    "https://erddap.cioosatlantic.ca/erddap": "https://cioosatlantic.ca/erddap",
+}
+
 
 class _SpooledBody(tempfile.SpooledTemporaryFile):
     """Python 3.10's SpooledTemporaryFile lacks the readable/writable/seekable
@@ -87,6 +93,8 @@ _ERDDAP_VERSION_RE = re.compile(r"ERDDAP_version=(\d+)\.(\d+)")
 
 def _croissant_digest(doc, salt=""):
     canonical = json.dumps(doc, sort_keys=True, separators=(",", ":"))
+    for current, former in ERDDAP_FORMER_URLS.items():
+        canonical = canonical.replace(f"{current}/files/", f"{former}/files/")
     return hashlib.sha256(f"{HARVEST_VERSION}{salt}:{canonical}".encode()).hexdigest()
 
 

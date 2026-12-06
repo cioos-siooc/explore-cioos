@@ -6,7 +6,7 @@ erddap_urls:
   - https://erddap.ogsl.ca/erddap
   - https://www.smartatlantic.ca/erddap
   - https://catalogue.hakai.org/erddap
-  - https://cioosatlantic.ca/erddap
+  - https://erddap.cioosatlantic.ca/erddap
   - https://dap.oceannetworks.ca/erddap
   - https://data.ceotr.ca/erddap
   - https://cnodc-cndoc.azure.cloud-nuage.dfo-mpo.gc.ca/erddap/
