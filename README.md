@@ -71,6 +71,13 @@ in `.env.sample`. The frontend container writes it to `/notices.json` at start,
 so changing it needs a restart, not a rebuild. Closing a toast is remembered
 per `id`; it shows from `starts` and is hidden from `expires` (both optional).
 
+Download requests need a Cloudflare Turnstile token, which web-api verifies
+before it queries or queues anything. `TURNSTILE_SITE_KEY` (frontend build arg,
+public) and `TURNSTILE_SECRET_KEY` (web-api) default to Cloudflare's always-pass
+test keys. That works locally but gives **no protection**, so every public
+deployment must set real keys from Cloudflare → Turnstile → Add widget, with each
+hostname that serves the explorer.
+
 ## Harvesting
 
 Harvests are Prefect flows run **in-process** by the `prefect_worker` container
