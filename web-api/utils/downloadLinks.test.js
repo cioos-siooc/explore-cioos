@@ -128,6 +128,8 @@ test("keeps an OBIS row with no harvested archive, linking only its record", () 
   assert.equal(obis.recordUrl, obisRow.erddap_url);
 });
 
+const box = { latMin: "44", latMax: "45", lonMin: "-64", lonMax: "-63" };
+
 test("flags every filter on an OBIS archive, which is the whole dataset", () => {
   const polygon = "[[-64,44],[-63,44],[-63,45],[-64,44]]";
   const [obis] = buildDownloadLinks([obisRow], "csv", {
@@ -135,15 +137,39 @@ test("flags every filter on an OBIS archive, which is the whole dataset", () => 
     polygon,
   });
   assert.deepEqual(obis.unapplied, ["time", "depth", "polygon"]);
+  const [boxed] = buildDownloadLinks([obisRow], "csv", box);
+  assert.deepEqual(boxed.unapplied, ["bbox"]);
   const [whole] = buildDownloadLinks([obisRow], "csv", {});
   assert.deepEqual(whole.unapplied, []);
 });
 
-test("flags a polygon on ERDDAP links, which carry time and depth only", () => {
+test("clips an ERDDAP link to the bounding box", () => {
+  const [erddap] = buildDownloadLinks([erddapRow], "csv", box);
+  const url = decodeURIComponent(erddap.url);
+  assert.ok(url.includes("&latitude>=44&latitude<=45"));
+  assert.ok(url.includes("&longitude>=-64&longitude<=-63"));
+  assert.deepEqual(erddap.unapplied, []);
+});
+
+test("clamps a world-copy box to the ±180 longitudes ERDDAP stores", () => {
+  const url = decodeURIComponent(
+    erddapDownloadUrl(erddapRow, "csv", {
+      ...box,
+      lonMin: "-200",
+      lonMax: "190",
+    }),
+  );
+  assert.ok(url.includes("&longitude>=-180&longitude<=180"));
+});
+
+test("clips an ERDDAP link to a polygon's bounding box, still flagging the polygon", () => {
   const [erddap] = buildDownloadLinks([erddapRow], "csv", {
     ...allFilters,
-    polygon: "[[-64,44],[-63,44],[-63,45],[-64,44]]",
+    polygon: "[[-65,44],[-62,44],[-63,45.5],[-65,44]]",
   });
+  const url = decodeURIComponent(erddap.url);
+  assert.ok(url.includes("&latitude>=44&latitude<=45.5"));
+  assert.ok(url.includes("&longitude>=-65&longitude<=-62"));
   assert.deepEqual(erddap.unapplied, ["polygon"]);
 });
 

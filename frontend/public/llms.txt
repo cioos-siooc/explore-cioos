@@ -40,8 +40,8 @@ Useful row fields: `pk`, `dataset_id`, `title`, `source_type` (`obis`, or null f
 /api/download/links?eovs=subSurfaceTemperature&timeMin=2020-01-01&timeMax=2020-12-31&latMin=44&latMax=45&lonMin=-64&lonMax=-63&format=csv
 ```
 
-- **ERDDAP** (`source=erddap`): a tabledap query with the time and depth filters applied. Bounding boxes and polygons are not applied: filter `latitude`/`longitude` yourself, or add `&latitude%3E=44&latitude%3C=45` to the URL. To see the variables first, replace everything from `.csv?` on with `.das`.
-- **OBIS** (`source=obis`): the whole dataset as a Darwin Core Archive. For a subset, use the OBIS API: `https://api.obis.org/v3/occurrence?datasetid={datasetId}`.
+- **ERDDAP** (`source=erddap`): a tabledap query with the time, depth and bounding-box filters applied. A polygon is applied as its bounding box only (flagged `polygon` in `unapplied`), so clip to the polygon yourself. To see the variables first, replace everything from `.csv?` on with `.das`.
+- **OBIS** (`source=obis`): the whole dataset as a Darwin Core Archive, with no filter applied (not even the species). For a subset, use the OBIS API: `https://api.obis.org/v3/occurrence?datasetid={datasetId}`.
 - **Grids** (`cdm_data_type=Grid` in `/pointQuery`) are left out. griddap subsets by index ranges, so start from `erddap_url` or `{erddap_server_url}/griddap/{dataset_id}.das`.
 
 Don't use `POST /api/download`. It queues a package for a person and emails them a link; it isn't meant for automated clients.

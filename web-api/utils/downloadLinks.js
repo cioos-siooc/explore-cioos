@@ -62,8 +62,32 @@ function erddapServerBase(row) {
   return landing.replace(/\/(tabledap|griddap)\/.*$/, "");
 }
 
-// `constraints` takes the API's own time/depth params. The leading `?&` is
-// not a typo: ERDDAP 400s on `?time>=…` without it.
+// The downloader's query_box: a polygon reaches ERDDAP as its bounding box,
+// and longitudes clamp to ±180 (the map sends world copies out to ±360).
+function queryBox({ latMin, latMax, lonMin, lonMax, polygon }) {
+  let box;
+  if (polygon) {
+    const ring = JSON.parse(polygon);
+    const lons = ring.map(([lon]) => lon);
+    const lats = ring.map(([, lat]) => lat);
+    box = [
+      Math.min(...lons),
+      Math.min(...lats),
+      Math.max(...lons),
+      Math.max(...lats),
+    ];
+  } else {
+    box = [lonMin, latMin, lonMax, latMax].map((value) =>
+      value === undefined || value === "" ? NaN : Number(value),
+    );
+    if (box.some(Number.isNaN)) return null;
+  }
+  const [west, south, east, north] = box;
+  return [Math.max(west, -180), south, Math.min(east, 180), north];
+}
+
+// `constraints` takes the API's own time/depth/shape params. The leading `?&`
+// is not a typo: ERDDAP 400s on `?time>=…` without it.
 function erddapDownloadUrl(row, fileType, constraints = {}) {
   const server = erddapServerBase(row);
   if (!server || !row?.dataset_id) return null;
@@ -72,6 +96,16 @@ function erddapDownloadUrl(row, fileType, constraints = {}) {
   const parts = [];
   if (timeMin) parts.push(constrain("time", ">", timeFrom(timeMin)));
   if (timeMax) parts.push(constrain("time", "<", timeTo(timeMax)));
+  const box = queryBox(constraints);
+  if (box) {
+    const [west, south, east, north] = box;
+    parts.push(
+      constrain("latitude", ">", south),
+      constrain("latitude", "<", north),
+      constrain("longitude", ">", west),
+      constrain("longitude", "<", east),
+    );
+  }
   // tabledap 400s on a constraint for an undeclared variable.
   if (row.has_depth) {
     if (depthMin != null) parts.push(constrain("depth", ">", depthMin));
@@ -88,6 +122,7 @@ function erddapDownloadUrl(row, fileType, constraints = {}) {
 function buildDownloadLinks(rows, packageFormat, constraints = {}) {
   const { timeMin, timeMax, depthMin, depthMax, polygon } = constraints;
   const byTime = Boolean(timeMin || timeMax);
+  const byBox = !polygon && Boolean(queryBox(constraints));
   const byDepth = depthMin != null || depthMax != null;
   return (rows || [])
     .filter((row) => row?.cdm_data_type !== "Grid")
@@ -109,6 +144,7 @@ function buildDownloadLinks(rows, packageFormat, constraints = {}) {
           unapplied: [
             byTime && "time",
             byDepth && "depth",
+            byBox && "bbox",
             polygon && "polygon",
           ].filter(Boolean),
         };

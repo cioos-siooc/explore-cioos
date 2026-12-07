@@ -284,7 +284,8 @@ router.post(
  *     tags: [Download]
  *     description: >
  *       One link per matching dataset to fetch its data straight from the
- *       source: an ERDDAP tabledap query carrying the time and depth filters,
+ *       source: an ERDDAP tabledap query carrying the time, depth and bounding-box
+ *       filters (a polygon as its bounding box),
  *       or an OBIS Darwin Core Archive. `unapplied` names the filters a link
  *       cannot carry (a polygon never is: clip the result yourself). Gridded
  *       datasets are left out. This is how automated clients should get data;
@@ -324,7 +325,7 @@ router.post(
  *                   source: { type: string, enum: [erddap, obis] }
  *                   format: { type: string }
  *                   url: { type: string, nullable: true }
- *                   unapplied: { type: array, items: { type: string, enum: [time, depth, polygon] } }
+ *                   unapplied: { type: array, items: { type: string, enum: [time, depth, bbox, polygon] } }
  *                   recordUrl: { type: string, nullable: true }
  *                   ckanUrl: { type: string, nullable: true }
  * /download/links.csv:
