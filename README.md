@@ -66,10 +66,10 @@ names; setting them in `.env` does nothing.
 
 `NOTICES` puts per-deployment messages (such as a beta notice) in a toast and
 in the About window: a JSON array of `{"id", "en", "fr"?, "starts"?, "expires"?,
-"tone"?, "background"?, "icon"?, "css"?}` with markdown text, example
+"tone"?, "background"?, "icon"?, "css"?, "everyVisit"?}` with markdown text, example
 in `.env.sample`. The frontend container writes it to `/notices.json` at start,
 so changing it needs a restart, not a rebuild. Closing a toast is remembered
-per `id`; it shows from `starts` and is hidden from `expires` (both optional).
+per `id` (or, with `"everyVisit": true`, only until the next page load); it shows from `starts` and is hidden from `expires` (both optional).
 
 ## Harvesting
 
@@ -278,7 +278,7 @@ gh release create v1.2.0 --target main                                 # product
 ```
 
 Staging runs on one Juno host, served at `beta.explore.cioos.ca` for now (its
-`NOTICES` keeps the beta banner); production is another host. Both run over
+`NOTICES` shows a staging banner); production is another host. Both run over
 WireGuard through the shared `cioos-deploy-docker-compose` action, pinned to
 the deployed commit. To
 roll back or redeploy, dispatch Deploy with an existing published release tag
