@@ -34,7 +34,8 @@ router.get(
   ...pipeline({ checks: [check("datasetPKs").isInt()] }),
   async (req, res) => {
     const rows = await getShapeQuery(req.query, false, true);
-    res.send(rows.pop());
+    // No row when the filters exclude the dataset; an empty 200 body breaks JSON clients.
+    res.send(rows.pop() ?? { profiles: [] });
   },
 );
 
