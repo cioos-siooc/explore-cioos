@@ -183,6 +183,37 @@ test("with nothing sharing a row, the vertical axis stays", () => {
   );
 });
 
+const trackPlanWithDepths = (depths) => {
+  const dataset = { ...GLIDER_DATASET, cdm_data_type: "Trajectory" };
+  const rows = depths.map((depth, index) => ({
+    time: `2026-11-16T14:0${index}:00Z`,
+    depth,
+    pressure: depth + 0.1,
+    temperature: 4 + (index % 2) / 10,
+  }));
+  return facetPlanFor(
+    dataset,
+    withDataPresence(variablesFrom(GLIDER, dataset), rows),
+    rows,
+  );
+};
+
+test("a trajectory whose depth varies (a glider) opens as a section", () => {
+  const plan = trackPlanWithDepths([2, 10, 20]);
+  assert.equal(plan.orientation, ROWS);
+  assert.equal(plan.sharedAxis, "time");
+  assert.deepEqual(plan.panelDefaults, ["depth"]);
+  assert.deepEqual(plan.colorDefaults, ["temperature"]);
+  assert.equal(plan.defaultMode, "markers");
+});
+
+test("a trajectory at one depth keeps its track layout", () => {
+  const plan = trackPlanWithDepths([0, 0, 0]);
+  assert.notDeepEqual(plan.panelDefaults, ["depth"]);
+  assert.deepEqual(plan.colorDefaults, []);
+  assert.equal(plan.defaultMode, null);
+});
+
 test("a timeseries stacks, sharing time, and is not reversed", () => {
   const plan = planFor("TimeSeries");
   assert.equal(plan.orientation, ROWS);
@@ -853,11 +884,14 @@ test("with no measurement varying, the usual single default stays", () => {
   assert.deepEqual(defaultsFor("Profile", {}), ["TE90_01"]);
 });
 
-test("a trajectory still opens on a single panel", () => {
-  assert.equal(
-    defaultsFor("Trajectory", { curved: ["CNDC_01", "PSAL_01"] }).length,
-    1,
-  );
+test("a trajectory at the surface still opens on a single panel", () => {
+  const dataset = { ...VIKING_DATASET, cdm_data_type: "Trajectory" };
+  const rows = vikingRows({ curved: ["CNDC_01", "PSAL_01"] }).map((row) => ({
+    ...row,
+    depth: 0,
+  }));
+  const variables = withDataPresence(variablesFrom(VIKING, dataset), rows);
+  assert.equal(facetPlanFor(dataset, variables, rows).panelDefaults.length, 1);
 });
 
 test("without an EOV, weather columns give way to the ocean ones", () => {
