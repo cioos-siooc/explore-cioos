@@ -2,7 +2,7 @@
 
 > Map-first search over Canadian ocean observation datasets, harvested from the CIOOS ERDDAP servers, OBIS and the CIOOS CKAN catalogue. It is a discovery index, not a data host: find datasets here, then fetch the data from each dataset's source.
 
-All API routes are plain JSON GETs under `/api` on this host, with no auth. The full OpenAPI spec is at [/api/openapi.json](/api/openapi.json) (browsable at [/api/docs](/api/docs)).
+All API routes are plain JSON GETs under `/api` on this host, with no auth. Requests are rate-limited per client (about 5 a second outside map tiles): send them one at a time, and on a `429` wait a few seconds before retrying. The full OpenAPI spec is at [/api/openapi.json](/api/openapi.json) (browsable at [/api/docs](/api/docs)).
 
 ## 1. Look up filter values
 
