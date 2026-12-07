@@ -4,17 +4,12 @@ on:
   pull_request:
   push:
     branches:
-      - main
       - "development*"
-  # A published release runs this whole workflow unconditionally (no `paths:`
-  # filter on `release` events).
-  release:
-    types: [published]
+  # Pushes to main run it from deploy.yml, which gates staging on it.
+  workflow_call:
   workflow_dispatch:
 
 jobs:
-  # Fast gate, runs alongside the compose job. Deploy triggers on THIS
-  # workflow's conclusion, so a lint or build failure here blocks the deploy.
   lint:
     name: Lint and build
     timeout-minutes: 15
@@ -164,10 +159,10 @@ jobs:
       # image so fonts/Chromium match the baselines even though this job runs on
       # the runner (to drive `docker compose`).
       #
-      # Only what can reach production (main, its PRs, releases): on
-      # development branches a UI being reworked makes baselines stale on purpose.
+      # Only what can reach production (main and its PRs): on development
+      # branches a UI being reworked makes baselines stale on purpose.
       - name: Run the visual regression suite
-        if: github.event_name == 'release' || github.ref == 'refs/heads/main' || github.base_ref == 'main'
+        if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
         working-directory: frontend
         run: npm run test:visual
 

@@ -244,24 +244,42 @@ test("GET /tiles/tracks/:z/:x/:y.mvt caps the candidate set at TRACKS_MAX_PER_TI
   assert.match(db.queries[0], /LIMIT 2500/);
 });
 
-test("GET /tiles/tracks/:z/:x/:y.mvt carries the realtime filter's dataset columns into cand_rows", async () => {
+test("GET /tiles/tracks/:z/:x/:y.mvt carries every dataset column the shared filter reads into cand_rows", async () => {
   // The shared filter runs against cand_rows under the alias d, so every
-  // dataset column it reads must be selected there or Postgres 500s.
+  // d.<col> it emits must be selected there or Postgres 500s. Enable every
+  // filter that emits one, so a new filter column fails here, not in prod.
   db.queueRaw([{ st_asmvt: FAKE_TILE }]);
   await agent.get("/tiles/tracks/6/20/20.mvt").query({
     timeMin: "2020-01-01T00:00:00Z",
     timeMax: "2020-02-01T00:00:00Z",
     realtimeOnly: "true",
+    search: "temperature",
+    datasetPKs: "1",
+    excludeDatasetPKs: "2",
+    obisNodes: "n",
+    erddapServers: "https://e",
+    obisCatalogues: "c",
+    excludeErddapServers: "https://x",
+    excludeObisNodes: "m",
+    excludeObisCatalogues: "d",
   });
   const sql = db.queries[0];
   const candRows = sql.slice(
     sql.indexOf("cand_rows AS"),
     sql.indexOf("cand AS"),
   );
-  for (const col of ["coverage_time_max", "verified_at", "cdm_data_type"]) {
-    assert.match(candRows, new RegExp(`d\\.${col}\\b`));
+  const filter = sql.slice(sql.indexOf("cand AS"), sql.indexOf("pts AS"));
+  const used = new Set([...filter.matchAll(/\bd\.(\w+)/g)].map((m) => m[1]));
+  for (const col of ["search_tsv", "coverage_time_max", "ckan_sources"]) {
+    assert.ok(used.has(col), `filter no longer emits d.${col}`);
   }
-  assert.match(sql, /dataset_is_realtime\(d\.coverage_time_max/);
+  for (const col of used) {
+    assert.match(
+      candRows,
+      new RegExp(`d\\.${col}\\b`),
+      `cand_rows lacks d.${col}`,
+    );
+  }
 });
 
 // /tiles/datasets must aggregate the same rows the tile did, one grouping
