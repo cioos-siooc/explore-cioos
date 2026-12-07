@@ -38,16 +38,9 @@ let csvResponse;
 // the Blob it was given.
 let saved;
 
-function open({
-  links = [erddapLink, obisLink],
-  polygonFiltered = false,
-} = {}) {
+function open({ links = [erddapLink, obisLink] } = {}) {
   return renderWithProviders(
-    <DownloadLinks
-      count={links.length}
-      links={links}
-      polygonFiltered={polygonFiltered}
-    />,
+    <DownloadLinks count={links.length} links={links} />,
     { providers: "app" },
   );
 }
@@ -103,10 +96,20 @@ describe("DownloadLinks", () => {
     expect(csvButton()).toBeEnabled();
   });
 
-  it("is still offered under a polygon filter, flagged as not applying it", () => {
-    open({ polygonFiltered: true });
-    expect(panel()).toHaveTextContent(/polygon isn't applied/i);
+  it("is still offered under a polygon filter, flagged as only covering its box", () => {
+    open({ links: [{ ...erddapLink, unapplied: ["polygon"] }] });
+    expect(panel()).toHaveTextContent(/polygon's bounding box/i);
     expect(csvButton()).toBeEnabled();
+  });
+
+  it("says nothing of a polygon for a rectangle, which the links carry", () => {
+    open({ links: [erddapLink] });
+    expect(panel()).not.toHaveTextContent(/bounding box/i);
+  });
+
+  it("flags OBIS archives under an area-only filter", () => {
+    open({ links: [{ ...obisLink, unapplied: ["bbox"] }] });
+    expect(panel()).toHaveTextContent(/area filters aren.t applied/i);
   });
 
   it("says what the links could not carry", () => {

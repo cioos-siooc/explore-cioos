@@ -11,7 +11,7 @@ import { downloadTextFile } from "../../../downloadLinks.js";
 import "./styles.css";
 
 // The raw source links, each flagged with the download filters it leaves out.
-export default function DownloadLinks({ count, links, polygonFiltered }) {
+export default function DownloadLinks({ count, links }) {
   const { t } = useTranslation();
   const { downloadQuery } = useDownload();
   const { tipHighlight } = useTips();
@@ -21,10 +21,11 @@ export default function DownloadLinks({ count, links, polygonFiltered }) {
   const depthDropped = links.filter(
     (link) => link.source === "erddap" && leavesOut(link, "depth"),
   ).length;
+  const polygonBoxed = links.some(
+    (link) => link.source === "erddap" && leavesOut(link, "polygon"),
+  );
   const obisSubset = links.filter(
-    (link) =>
-      link.source === "obis" &&
-      (leavesOut(link, "time") || leavesOut(link, "depth")),
+    (link) => link.source === "obis" && link.unapplied.length > 0,
   ).length;
 
   async function saveCsv() {
@@ -75,9 +76,7 @@ export default function DownloadLinks({ count, links, polygonFiltered }) {
 
       <div className="directLinksNotes" aria-live="polite">
         {state === "failed" && <span>{t("directLinksFailed")}</span>}
-        {polygonFiltered && links.length > 0 && (
-          <span>{t("directLinksPolygonNote")}</span>
-        )}
+        {polygonBoxed && <span>{t("directLinksPolygonNote")}</span>}
         {depthDropped > 0 && (
           <span>{t("directLinksNoteDepth", { count: depthDropped })}</span>
         )}

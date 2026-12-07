@@ -329,7 +329,7 @@ describe("DownloadDetails", () => {
     );
   });
 
-  it("keeps the links under a polygon filter, flagged as not applying it", async () => {
+  it("keeps the links under a polygon filter, flagged as covering only its box", async () => {
     serveLinks([
       sourceLink({
         pk: EST_SMALL.pk,
@@ -354,7 +354,7 @@ describe("DownloadDetails", () => {
     );
     expect(screen.getByRole("button", { name: /dataset list/i })).toBeEnabled();
     expect(screen.getByTestId("download-links")).toHaveTextContent(
-      /polygon isn't applied/i,
+      /polygon's bounding box/i,
     );
   });
 

@@ -425,11 +425,7 @@ export default function DownloadDetails({
           </p>
         )}
         {children}
-        <DownloadLinks
-          count={linkableDatasets.length}
-          links={links}
-          polygonFiltered={polygonFiltered}
-        />
+        <DownloadLinks count={linkableDatasets.length} links={links} />
       </div>
     </div>
   );
