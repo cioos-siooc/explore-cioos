@@ -5,7 +5,6 @@ on:
   # a pull request predicted would land.
   push:
     branches:
-      - main
       - "development*"
     paths:
       - "frontend/**"
@@ -17,11 +16,14 @@ on:
     paths:
       - "frontend/**"
       - ".github/workflows/test-frontend.yaml"
+  # Pushes to main run it from deploy.yml, which gates staging on it.
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
-  group: frontend-tests-${{ github.ref }}
-  cancel-in-progress: true
+  group: frontend-tests-${{ github.workflow }}-${{ github.ref }}
+  # Cancelling a deploy's run would skip that deploy.
+  cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
 
 defaults:
   run:
@@ -80,15 +82,15 @@ jobs:
         run: npm ci
 
       # These assert through data-testid and user-visible text, which survive
-      # restyling, so they gate every push and PR. The visual suite is gated
-      # only on a published release (build_and_test.yml).
+      # restyling, so they gate every push and PR. The visual suite gates
+      # main and its PRs in build_and_test.yml.
       - name: Run the behavioural and accessibility suites
         run: npx playwright test --project=desktop --project=tablet --project=mobile --project=a11y
         env:
           CI: "true"
 
       # Informational only: a diff means the PR changes the interface, not that
-      # it's wrong. The release run in build_and_test.yml is the gate. The list
+      # it's wrong. build_and_test.yml is the gate. The list
       # reporter keeps the github reporter's error annotations off the PR.
       - name: Check the visual baselines
         id: visual
