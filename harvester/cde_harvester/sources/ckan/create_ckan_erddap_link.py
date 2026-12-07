@@ -14,6 +14,7 @@ from urllib3.util.retry import Retry
 
 from cde_harvester.core.observability import run_logger
 from cde_harvester.core.record_metadata import from_ckan
+from cde_harvester.sources.erddap.client import ERDDAP_FORMER_URLS
 from cde_harvester.user_agent import USER_AGENT
 
 CKAN_API_URL = "https://catalogue.cioos.ca/api/3"
@@ -72,9 +73,30 @@ def split_erddap_url(url):
     return (erddap_host, dataset_id)
 
 
+def _bare_url(url):
+    return re.sub(r"^https?://", "", url.strip().lower()).rstrip("/")
+
+
+# CKAN records keep linking a moved server's former URL.
+_CURRENT_BY_FORMER = {_bare_url(f): _bare_url(c) for c, f in ERDDAP_FORMER_URLS.items()}
+
+
 def erddap_join_key(url):
     """Scheme/case-insensitive key so http/https variants of one server still join."""
-    return re.sub(r"^https?://", "", url.strip().lower()).rstrip("/")
+    key = _bare_url(url)
+    return _CURRENT_BY_FORMER.get(key, key)
+
+
+def ckan_ids_by_dataset(df_ckan, erddap_url):
+    """{dataset_id: ckan_id} for one server; None when the catalogue is unknown.
+
+    An empty catalogue counts as unknown: trusting it would re-harvest every
+    linked dataset.
+    """
+    if df_ckan is None or df_ckan.empty:
+        return None
+    rows = df_ckan[df_ckan["erddap_url"].map(erddap_join_key) == erddap_join_key(erddap_url)]
+    return dict(zip(rows["dataset_id"], rows["ckan_id"], strict=True))
 
 
 def unescape_ascii_list(values):
