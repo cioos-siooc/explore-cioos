@@ -23,6 +23,7 @@ import { server } from "../../config";
 import reportError from "../../state/reportError.js";
 import fetchJson from "../../state/fetchJson.js";
 import {
+  AREA_CAMERA,
   boundsFromGeoJson,
   escapeHtml,
   formatInstant,
@@ -3440,10 +3441,18 @@ export default function CreateMap({
     // Not the constructor's `bounds`: the padding that keeps the box clear of
     // the sidebar needs the canvas.
     if (initialView.lat === undefined) {
-      map.current.fitBounds(defaultMapBounds, {
-        padding: mapCoverPadding(map.current),
-        animate: false,
-      });
+      if (polygon) {
+        map.current.fitBounds(boundsFromGeoJson({ coordinates: polygon }), {
+          ...zoomToDatasetCamera(map.current),
+          ...AREA_CAMERA,
+          animate: false,
+        });
+      } else {
+        map.current.fitBounds(defaultMapBounds, {
+          padding: mapCoverPadding(map.current),
+          animate: false,
+        });
+      }
     }
     onMapReady(map.current);
 
