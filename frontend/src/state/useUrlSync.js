@@ -23,6 +23,7 @@ import {
   WIDE_PARAM,
 } from "./selection/previewParams.js";
 import { defaultTrailingDays } from "../components/config.js";
+import { todayIso } from "../components/Controls/TimeRail/timeAxis.js";
 import { useFilters } from "./filters/FilterProvider.jsx";
 import { useMapState, useMapView } from "./map/MapStateProvider.jsx";
 import { useSelection } from "./selection/SelectionProvider.jsx";
@@ -39,6 +40,21 @@ const PRESERVED_PARAMS = [
   PERIOD_PARAM,
   ...PLOT_PARAMS,
 ];
+
+// Enough decimals for the restored centre to land within about a pixel at that
+// zoom (one pixel spans ~360 / (512 * 2^zoom) degrees), plus one for Mercator
+// stretching at high latitudes. bounds is never read back from a link.
+function cameraParams({ lat, lon, zoom }) {
+  const decimals = Math.max(
+    0,
+    Math.ceil(Math.log10((512 * 2 ** zoom) / 360)) + 1,
+  );
+  return {
+    ...(lat !== undefined ? { lat: Number(lat.toFixed(decimals)) } : {}),
+    ...(lon !== undefined ? { lon: Number(lon.toFixed(decimals)) } : {}),
+    zoom: Number(zoom.toFixed(2)),
+  };
+}
 
 export default function UrlSync() {
   const [searchParams] = useSearchParams();
@@ -104,7 +120,7 @@ export default function UrlSync() {
       polygon ? createSelectionQueryString(polygon) : "",
     );
     const obj = {
-      ...mapView,
+      ...cameraParams(mapView),
       ...Object.fromEntries(filterParams),
       ...Object.fromEntries(selectionParams),
       ...(areaPlace
@@ -148,7 +164,8 @@ export default function UrlSync() {
       obj.tracks = "false";
     }
     if (tracksMode && anyTrajectoryLayerOn(dataLayers)) {
-      obj.scrubTime = scrubTime;
+      // Today is what a link without one opens on.
+      if (scrubTime !== todayIso()) obj.scrubTime = scrubTime;
       if (trailingDays !== defaultTrailingDays) obj.trail = trailingDays;
     }
     const layersChosen = (choice) =>

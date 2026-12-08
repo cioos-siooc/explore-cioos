@@ -76,6 +76,48 @@ describe("UrlSync", () => {
     await waitFor(() => expect(params().has("min")).toBe(false));
   });
 
+  it("writes the camera at the precision its zoom can show, without the viewport bounds", async () => {
+    renderWithProviders(<Probe />, { providers: "app" });
+    await waitFor(() => expect(hooks.filters.catalogLoaded).toBe(true));
+    act(() =>
+      hooks.mapView.setMapView({
+        lat: 75.900801234,
+        lon: -75.735891234,
+        zoom: 4.623456,
+        bounds: [
+          [-120.123456, 60.987654],
+          [-30.123456, 82.123456],
+        ],
+      }),
+    );
+    await waitFor(() => expect(params().get("zoom")).toBe("4.62"));
+    expect(params().get("lat")).toBe("75.901");
+    expect(params().get("lon")).toBe("-75.736");
+    expect(params().has("bounds")).toBe(false);
+
+    act(() =>
+      hooks.mapView.setMapView({
+        lat: 48.4284207,
+        lon: -123.3656444,
+        zoom: 17,
+      }),
+    );
+    await waitFor(() => expect(params().get("zoom")).toBe("17"));
+    expect(params().get("lat")).toBe("48.4284207");
+    expect(params().get("lon")).toBe("-123.3656444");
+  });
+
+  it("leaves the track date out while it is today, and writes one scrubbed away", async () => {
+    renderWithProviders(<Probe />, { providers: "app" });
+    await waitFor(() => expect(hooks.filters.catalogLoaded).toBe(true));
+    act(() => hooks.mapView.setMapView({ lat: 50, lon: -125, zoom: 6 }));
+    await waitFor(() => expect(params().get("zoom")).toBe("6"));
+    expect(params().has("scrubTime")).toBe(false);
+
+    act(() => hooks.mapState.setScrubTime("2020-06-01"));
+    await waitFor(() => expect(params().get("scrubTime")).toBe("2020-06-01"));
+  });
+
   it("keeps a param written after its last render, as when widening while the page settles", async () => {
     renderWithProviders(<Probe />, {
       providers: "app",
