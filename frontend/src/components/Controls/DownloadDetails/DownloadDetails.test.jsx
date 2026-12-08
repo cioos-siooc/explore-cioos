@@ -64,6 +64,33 @@ function detailsElement(props) {
   );
 }
 
+// GET /download/links answered with `links`; every other request from the
+// fixtures.
+function serveLinks(links) {
+  const fixtures = fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input, init) =>
+      new URL(String(input), "http://localhost").pathname.endsWith(
+        "/download/links",
+      )
+        ? new Response(JSON.stringify(links), {
+            headers: { "content-type": "application/json" },
+          })
+        : fixtures(input, init),
+    ),
+  );
+}
+
+const sourceLink = (overrides) => ({
+  source: "erddap",
+  format: "csv",
+  unapplied: [],
+  recordUrl: null,
+  ckanUrl: null,
+  ...overrides,
+});
+
 function renderDetails(props) {
   return renderWithProviders(detailsElement(props), { providers: "app" });
 }
@@ -302,52 +329,52 @@ describe("DownloadDetails", () => {
     );
   });
 
-  it("keeps the links under a polygon filter, flagged as not applying it", async () => {
-    const polygon = [
-      [-65, 44],
-      [-62, 44],
-      [-63, 45],
-      [-65, 44],
-    ];
-    const pointsToReview = [
-      makePoint({
+  it("keeps the links under a polygon filter, flagged as covering only its box", async () => {
+    serveLinks([
+      sourceLink({
         pk: EST_SMALL.pk,
-        dataset_id: "small",
-        source_type: "erddap",
-        erddap_server_url: "https://data.example.ca/erddap",
+        url: "https://data.example.ca/erddap/tabledap/small.csv?",
+        unapplied: ["polygon"],
       }),
-    ];
-    const { rerender } = renderDetails({ pointsToReview });
-    const csv = () => screen.getByRole("button", { name: /dataset list/i });
-    expect(csv()).toBeEnabled();
-    expect(screen.queryByText(/^Ignores/)).not.toBeInTheDocument();
-
-    rerender(
-      detailsElement({
-        pointsToReview,
-        polygon,
-        filterDownloadByPolygon: true,
-      }),
-    );
-    expect(csv()).toBeEnabled();
-    expect(screen.getByText("Ignores polygon").closest("span")).toHaveAttribute(
+    ]);
+    renderDetails({
+      pointsToReview: [makePoint({ pk: EST_SMALL.pk, dataset_id: "small" })],
+      polygon: [
+        [-65, 44],
+        [-62, 44],
+        [-63, 45],
+        [-65, 44],
+      ],
+      filterDownloadByPolygon: true,
+    });
+    const badge = await screen.findByText("Ignores polygon");
+    expect(badge.closest("span")).toHaveAttribute(
       "title",
       "This link doesn't apply your polygon filter.",
     );
+    expect(screen.getByRole("button", { name: /dataset list/i })).toBeEnabled();
     expect(screen.getByTestId("download-links")).toHaveTextContent(
-      /polygon isn't applied/i,
+      /polygon's bounding box/i,
     );
   });
 
-  it("links each card to its source download", async () => {
+  it("links each card to the source download the API built for it", async () => {
+    serveLinks([
+      sourceLink({
+        pk: EST_SMALL.pk,
+        url: "https://data.example.ca/erddap/tabledap/small.csv?",
+      }),
+      sourceLink({
+        pk: EST_LARGE.pk,
+        source: "obis",
+        format: "dwca",
+        url: "https://ipt.example.org/archive.do?r=fish",
+        recordUrl: "https://obis.org/dataset/fish",
+      }),
+    ]);
     renderDetails({
       pointsToReview: [
-        makePoint({
-          pk: EST_SMALL.pk,
-          dataset_id: "small",
-          source_type: "erddap",
-          erddap_server_url: "https://data.example.ca/erddap",
-        }),
+        makePoint({ pk: EST_SMALL.pk, dataset_id: "small" }),
         makePoint({
           pk: EST_LARGE.pk,
           dataset_id: "fish",
@@ -355,11 +382,10 @@ describe("DownloadDetails", () => {
           cdm_data_type: "Point",
           erddap_server_url: "https://obis.org",
           erddap_url: "https://obis.org/dataset/fish",
-          archive_url: "https://ipt.example.org/archive.do?r=fish",
         }),
       ],
     });
-    expect(screen.getByRole("link", { name: "Data" })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: "Data" })).toHaveAttribute(
       "href",
       "https://data.example.ca/erddap/tabledap/small.csv?",
     );
@@ -373,21 +399,23 @@ describe("DownloadDetails", () => {
     );
   });
 
-  it("asks for the citations of every dataset in the selection", async () => {
-    const source = { erddap_server_url: "https://data.example.ca/erddap" };
-    const { user } = renderDetails({
+  it("asks the API for the links of every dataset in the selection", async () => {
+    serveLinks([]);
+    renderDetails({
       pointsToReview: [
-        makePoint({ pk: EST_SMALL.pk, dataset_id: "small", ...source }),
-        makePoint({ pk: EST_LARGE.pk, dataset_id: "large", ...source }),
+        makePoint({ pk: EST_SMALL.pk, dataset_id: "small" }),
+        makePoint({ pk: EST_LARGE.pk, dataset_id: "large" }),
       ],
     });
-    await user.click(screen.getByRole("button", { name: /dataset list/i }));
-    const asked = fetch.mock.calls
-      .map(([url]) => new URL(url, "http://localhost"))
-      .find((url) => url.pathname.endsWith("/datasets/citations"));
-    expect(asked.searchParams.get("datasetPKs")).toBe(
-      `${EST_SMALL.pk},${EST_LARGE.pk}`,
-    );
+    await waitFor(() => {
+      const asked = fetch.mock.calls
+        .map(([url]) => new URL(url, "http://localhost"))
+        .find((url) => url.pathname.endsWith("/download/links"));
+      expect(asked.searchParams.get("datasetPKs")).toBe(
+        `${EST_SMALL.pk},${EST_LARGE.pk}`,
+      );
+      expect(asked.searchParams.get("format")).toBe("csv");
+    });
   });
 
   it("offers each source its own formats, only for the sources selected", async () => {

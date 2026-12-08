@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import isEmpty from "lodash-es/isEmpty";
 
 import { server } from "../../config.js";
-import { ERDDAP_FORMATS } from "../../downloadLinks.js";
+import { CLIPPABLE_FORMATS, RAW_FORMATS } from "../../downloadLinks.js";
 import reportError from "../reportError.js";
 import {
   defaultStartDate,
@@ -28,7 +28,7 @@ const DownloadContext = createContext();
 
 // The formats the packaged download is written in, per source: OBIS
 // occurrences are a flat table, with no ODV or CF-DSG rendition.
-export const PACKAGE_FORMATS = Object.keys(ERDDAP_FORMATS);
+export const PACKAGE_FORMATS = [...CLIPPABLE_FORMATS, ...RAW_FORMATS];
 export const OBIS_FORMATS = ["csv", "parquet"];
 
 const FAILURE_TEXT_KEYS = {
@@ -130,7 +130,7 @@ export default function DownloadProvider({ children }) {
     submitRequest();
   }
 
-  // The selection as the package queue reads it.
+  // The selection as the package queue and GET /download/links read it.
   function downloadQuery(pks) {
     const downloadQuery = { ...query };
     if (
@@ -207,6 +207,7 @@ export default function DownloadProvider({ children }) {
     setObisFormat,
     handleEmailChange,
     handleSubmission,
+    downloadQuery,
   };
 
   return (

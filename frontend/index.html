@@ -5,7 +5,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>CIOOS Data Explorer</title>
+  <meta name="description" content="Search and download Canadian ocean observation data from CIOOS ERDDAP servers, OBIS and the CIOOS catalogue on a map.">
   <link rel="icon" href="/ICON_color_dark_bkg.svg">
+  <link rel="alternate" type="text/markdown" href="/llms.txt" title="Guide for AI agents and API clients">
   <!-- OFM_TILEJSON in src/components/Map/basemapStyle.js. Fetched while the
        bundle loads: the coastline tiles otherwise wait on this cross-origin
        lookup, which only starts once the map is built. -->
@@ -19,6 +21,11 @@
   <div id="map"></div>
   <div id="app">
   </div>
+  <noscript>
+    <p>CIOOS Data Explorer needs JavaScript. AI agents and API clients: see
+      <a href="/llms.txt">/llms.txt</a> and the API docs at
+      <a href="/api/docs">/api/docs</a>.</p>
+  </noscript>
   <script type="module" src="/src/index.jsx"></script>
 </body>
 

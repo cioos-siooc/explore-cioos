@@ -10,6 +10,12 @@ const createDBFilter = require("../utils/dbFilter");
 const { getShapeQuery } = require("../utils/shapeQuery");
 const { polygonJSONToWKT } = require("../utils/polygon");
 const { pipeline } = require("../utils/routePipeline");
+const { datasetCitations } = require("../utils/citations");
+const {
+  ERDDAP_FORMATS,
+  buildDownloadLinks,
+  linksToCsv,
+} = require("../utils/downloadLinks");
 const {
   erddapVisible,
   obisVisible,
@@ -18,38 +24,10 @@ const {
 
 // The email rides in the JSON body so it never reaches access logs or traces.
 
-// The downloader clips the first four to a polygon; ERDDAP's other file types
-// pass through over the polygon's bounding box (RAW_FORMATS in
-// downloader/cioos_downloader/formats.py).
-const FORMATS = [
-  "csv",
-  "parquet",
-  "odv",
-  "nccf",
-  "csvp",
-  "csv0",
-  "tsv",
-  "tsvp",
-  "tsv0",
-  "nccsv",
-  "esriCsv",
-  "json",
-  "jsonlCSV1",
-  "jsonlCSV",
-  "jsonlKVP",
-  "geoJson",
-  "ncoJson",
-  "dataTable",
-  "nc",
-  "ncCFMA",
-  "mat",
-  "itx",
-  "asc",
-  "dods",
-  "htmlTable",
-  "xhtml",
-  "kml",
-];
+// The downloader clips csv, parquet, odv and nccf to a polygon; ERDDAP's
+// other file types pass through over the polygon's bounding box (RAW_FORMATS
+// in downloader/cioos_downloader/formats.py).
+const FORMATS = Object.keys(ERDDAP_FORMATS);
 // OBIS occurrences are a flat table: there is no ODV or CF-DSG rendition.
 const OBIS_FORMATS = ["csv", "parquet"];
 // Past this many matched features, a bounding-box request beats a regex over
@@ -74,7 +52,11 @@ const DOWNLOADER_URL = `https://github.com/cioos-siooc/explore-cioos/archive/${D
  *   post:
  *     summary: Submit download job
  *     tags: [Download]
- *     description: Creates a download job for datasets matching filters and spatial selection.
+ *     description: >
+ *       Creates a download job for datasets matching filters and spatial
+ *       selection, and emails the person a link to the package. For human
+ *       users only: automated clients should use /download/links and fetch
+ *       from each dataset's source.
  *     requestBody:
  *       required: true
  *       content:
@@ -293,5 +275,103 @@ router.post(
     res.send({ count: datasets.length });
   },
 );
+
+/**
+ * @swagger
+ * /download/links:
+ *   get:
+ *     summary: Direct source links for the matching datasets
+ *     tags: [Download]
+ *     description: >
+ *       One link per matching dataset to fetch its data straight from the
+ *       source: an ERDDAP tabledap query carrying the time, depth and bounding-box
+ *       filters (a polygon as its bounding box),
+ *       or an OBIS Darwin Core Archive. `unapplied` names the filters a link
+ *       cannot carry (a polygon never is: clip the result yourself). Gridded
+ *       datasets are left out. This is how automated clients should get data;
+ *       /download/links.csv is the same list as CSV with each dataset's
+ *       licence and citation.
+ *     parameters:
+ *       - $ref: '#/components/parameters/timeMin'
+ *       - $ref: '#/components/parameters/timeMax'
+ *       - $ref: '#/components/parameters/depthMin'
+ *       - $ref: '#/components/parameters/depthMax'
+ *       - $ref: '#/components/parameters/eovs'
+ *       - $ref: '#/components/parameters/organizations'
+ *       - $ref: '#/components/parameters/datasetPKs'
+ *       - $ref: '#/components/parameters/search'
+ *       - $ref: '#/components/parameters/latMin'
+ *       - $ref: '#/components/parameters/latMax'
+ *       - $ref: '#/components/parameters/lonMin'
+ *       - $ref: '#/components/parameters/lonMax'
+ *       - $ref: '#/components/parameters/polygon'
+ *       - in: query
+ *         name: format
+ *         schema: { type: string, enum: [csv, parquet, odv, nccf, csvp, csv0, tsv, tsvp, tsv0, nccsv, esriCsv, json, jsonlCSV1, jsonlCSV, jsonlKVP, geoJson, ncoJson, dataTable, nc, ncCFMA, mat, itx, asc, dods, htmlTable, xhtml, kml], default: csv }
+ *         description: Package format to link to (see /download). Takes every other filter /pointQuery does too.
+ *     responses:
+ *       200:
+ *         description: One link per dataset.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: array
+ *               items:
+ *                 type: object
+ *                 properties:
+ *                   pk: { type: integer }
+ *                   datasetId: { type: string }
+ *                   title: { type: string }
+ *                   source: { type: string, enum: [erddap, obis] }
+ *                   format: { type: string }
+ *                   url: { type: string, nullable: true }
+ *                   unapplied: { type: array, items: { type: string, enum: [time, depth, bbox, polygon] } }
+ *                   recordUrl: { type: string, nullable: true }
+ *                   ckanUrl: { type: string, nullable: true }
+ * /download/links.csv:
+ *   get:
+ *     summary: Direct source links as CSV, with licence and citation
+ *     tags: [Download]
+ *     description: The /download/links list as CSV, plus each dataset's licence and citation. Takes the same parameters, and lang (en, fr) for the citations.
+ *     responses:
+ *       200:
+ *         description: CSV, one row per dataset.
+ *         content:
+ *           text/csv: {}
+ */
+const linksPipeline = () =>
+  pipeline({
+    shape: true,
+    checks: [
+      check("lang").isIn(["en", "fr"]).optional(),
+      check("format").isIn(FORMATS).optional(),
+    ],
+  });
+
+async function sourceLinks(query) {
+  return buildDownloadLinks(
+    await getShapeQuery(query, false, false),
+    query.format || "csv",
+    query,
+  );
+}
+
+router.get("/links", ...linksPipeline(), async (req, res) => {
+  res.send(await sourceLinks(req.query));
+});
+
+router.get("/links.csv", ...linksPipeline(), async (req, res) => {
+  const links = await sourceLinks(req.query);
+  const citations = links.length
+    ? await datasetCitations(
+        links.map((link) => link.pk),
+        req.query.lang,
+      )
+    : [];
+  res
+    .type("text/csv")
+    .attachment("cioos-datasets.csv")
+    .send(linksToCsv(links, citations));
+});
 
 module.exports = router;
