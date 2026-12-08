@@ -10,6 +10,8 @@ import {
   TABLET_WIDTH,
   setViewportWidth,
 } from "../../test/viewport.js";
+import { erddapServerSlug } from "../../utilities.jsx";
+import pointQueryFixture from "../../../e2e/fixtures/api/pointQuery.json";
 import { useSelection } from "../selection/SelectionProvider.jsx";
 import { useUI } from "./UIProvider.jsx";
 
@@ -133,6 +135,55 @@ describe("revealing the sidebar for a dataset page", () => {
     await act(async () => i18n.changeLanguage("fr"));
     expect(state()).toBe("closed");
   });
+});
+
+describe("a share link to a dataset page and its track", () => {
+  beforeEach(() => {
+    installMockFetch();
+  });
+
+  function TrackProbe() {
+    const { selectedTrajectory } = useSelection();
+    return (
+      <>
+        <SidebarProbe />
+        <span data-testid="track">{selectedTrajectory?.trajectoryId}</span>
+      </>
+    );
+  }
+
+  const fixtureRow = pointQueryFixture[0];
+  const link = `/?dataset=${fixtureRow.dataset_id}&server=${erddapServerSlug(fixtureRow.erddap_url)}&track=Amundsen`;
+
+  it.each([
+    ["wide screen", DESKTOP_WIDTH],
+    ["phone", MOBILE_WIDTH],
+  ])("opens the sidebar for the track on a %s", async (_, width) => {
+    setViewportWidth(width);
+    renderWithProviders(<TrackProbe />, { url: link, providers: "app" });
+    await waitFor(() =>
+      expect(screen.getByTestId("track").textContent).toBe("Amundsen"),
+    );
+    expect(state()).toBe("open");
+  });
+
+  it.each([
+    ["wide screen", DESKTOP_WIDTH],
+    ["phone", MOBILE_WIDTH],
+  ])(
+    "stays minimized over the page and its track on a %s",
+    async (_, width) => {
+      setViewportWidth(width);
+      renderWithProviders(<TrackProbe />, {
+        url: `${link}&min=1`,
+        providers: "app",
+      });
+      await waitFor(() =>
+        expect(screen.getByTestId("track").textContent).toBe("Amundsen"),
+      );
+      expect(state()).toBe("closed");
+    },
+  );
 });
 
 describe("the intro modal", () => {
