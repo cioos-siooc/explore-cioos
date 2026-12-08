@@ -16,9 +16,7 @@ from cde_harvester.user_agent import HEADERS
 
 # web-api on the compose network: not out through the WAF, and not through
 # nginx, whose 60 s proxy timeout 504'd the unfiltered /legend on every warm-up
-# on beta (nginx/nginx.conf now gives the slow routes 300 s, matching
-# CACHE_WARM_SLOW_TIMEOUT_SECONDS below, but direct is still cheaper). nginx
-# only strips the /api prefix, so apicache stores the same entry.
+# on beta. nginx only strips the /api prefix, so apicache stores the same entry.
 CACHE_WARM_URL = os.environ.get("CACHE_WARM_URL", "http://web-api:5000")
 CACHE_WARM_TIMEOUT_SECONDS = 60
 CACHE_WARM_SLOW_TIMEOUT_SECONDS = 300
@@ -29,7 +27,8 @@ CACHE_WARM_MAX_ROUTES = 5000
 # The default-view routes that take seconds each even alone, so they are
 # warmed one at a time before the parallel pass competes with them for the
 # database. web-api caches them for a week (SLOW_ROUTE_CACHE_DURATION in
-# web-api/utils/routePipeline.js).
+# web-api/utils/routePipeline.js). Also warmed on web-api start: SLOW_ROUTES in
+# web-api/utils/warmSlowRoutes.js.
 SLOW_DEFAULT_ROUTES = [
     "/api/legend?metric=days",
     "/api/coverageHistogram?groupBy=source&count=days&view=timeline&",
