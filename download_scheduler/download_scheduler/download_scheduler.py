@@ -88,7 +88,7 @@ def get_a_download_job():
     return row
 
 
-def email_user(email, status, zip_filename, downloader_output, language):
+def email_user(email, status, zip_filename, downloader_output, language, explorer_url=None):
     """
     Send the user a success/failed message
     """
@@ -172,8 +172,12 @@ def email_user(email, status, zip_filename, downloader_output, language):
 
     lang = "fr" if language == "fr" else "en"
 
+    app_url = envs.get("APP_URL", "https://explore.cioos.ca").rstrip("/")
     context = {
         "lang": lang,
+        "app_url": app_url,
+        # Reopens the explorer on the selection; jobs queued before web-api stored it lack one.
+        "search_url": explorer_url or app_url,
         "dataset_urls": dataset_urls,
         "download_url": download_url,
         "status": status,
@@ -187,11 +191,9 @@ def email_user(email, status, zip_filename, downloader_output, language):
     )
     subject_text = email_subject[status][lang]
 
-    app_url = envs.get("APP_URL", "https://explore.cioos.ca").rstrip("/")
     body_html = template_env.get_template("email.html.j2").render(
         **context,
         subject=subject_text,
-        app_url=app_url,
         logo_url=f"{app_url}/cioos-logo-email-{lang}.png",
     )
 
@@ -288,7 +290,8 @@ def run_download(row):
         status,
         zip_filename,
         downloader_output,
-        downloader_input["user_query"]["language"],
+        user_query["language"],
+        user_query.get("explorer_url"),
     )
 
     return status

@@ -301,6 +301,23 @@ def test_html_lists_omitted_and_cited_datasets(sent):
     assert "/info/Bad/index.html" not in html
 
 
+def test_email_links_back_to_the_original_search(sent):
+    search = "https://explore.example.ca/?eovs=oxygen&lang=en"
+    ds.email_user("a@b.ca", "completed", "z.zip", _report(_erddap_dataset()), "en", search)
+
+    _, body, _, html = sent[0]
+    assert f"Open your search in the Data Explorer: {search}" in body
+    assert 'href="https://explore.example.ca/?eovs=oxygen&amp;lang=en"' in html
+
+
+def test_search_link_falls_back_to_the_explorer(sent, monkeypatch):
+    """Jobs queued before web-api stored explorer_url have none."""
+    monkeypatch.setenv("APP_URL", "https://explore.example.ca")
+    ds.email_user("a@b.ca", "failed", "z.zip", "", "fr")
+
+    assert "Rouvrir votre recherche dans l'Explorateur de données : https://explore.example.ca" in sent[0][1]
+
+
 # --------------------------------------------------------------------------
 # SMTP layer
 # --------------------------------------------------------------------------

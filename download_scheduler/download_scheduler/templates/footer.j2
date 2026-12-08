@@ -1,4 +1,8 @@
 
 
-{{ "CIOOS Data Explorer" if lang == "en" else "Explorateur de données du SIOOC" }}
-https://explore.cioos.ca
+{% if lang == "en" %}Open your search in the Data Explorer: {{ search_url }}
+
+CIOOS Data Explorer{% else %}Rouvrir votre recherche dans l'Explorateur de données : {{ search_url }}
+
+Explorateur de données du SIOOC{% endif %}
+{{ app_url }}
