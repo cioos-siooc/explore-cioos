@@ -1,0 +1,41 @@
+{% import "email_parts.html.j2" as ui %}
+{% set org = "CIOOS" if lang == "en" else "SIOOC" %}
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>{{ subject }}</title>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;600&family=Sora:wght@600;700&display=swap" rel="stylesheet">
+</head>
+<body style="margin:0;padding:0;background:#f3f0ec;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f3f0ec" style="background:#f3f0ec;">
+  <tr>
+    <td align="center" style="padding:32px 16px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:1100px;background:#ffffff;border:1px solid #dce8e5;border-radius:16px;">
+        <tr>
+          <td align="center" style="padding:24px 32px 20px;border-bottom:1px solid #dce8e5;">
+            <a href="{{ app_url }}" style="text-decoration:none;">{% set logo_width = 286 if lang == "en" else 337 %}<img src="{{ logo_url }}" width="{{ logo_width }}" height="85" alt="{{ org }}" style="display:block;border:0;width:{{ logo_width }}px;max-width:100%;height:auto;margin:0 auto;"></a>
+            <div style="margin-top:12px;font-family:{{ ui.font }};font-size:13px;font-weight:300;letter-spacing:0.18em;color:#152f37;">{{ "DATA EXPLORER" if lang == "en" else "EXPLORATEUR DE DONNÉES" }}</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:32px;">
+            {% include "body-" ~ lang ~ ".html.j2" %}
+          </td>
+        </tr>
+        <tr>
+          <td bgcolor="#152f37" style="padding:20px 32px;background:#152f37;border-radius:0 0 15px 15px;font-family:{{ ui.font }};font-size:13px;line-height:1.6;color:#ffffff;">
+            <strong>{{ org }}</strong><br>
+            <span style="color:#d0d6d7;">{{ "CIOOS Data Explorer" if lang == "en" else "Explorateur de données du SIOOC" }}</span><br>
+            <a href="{{ app_url }}" style="color:#c6e3df;">{{ app_url | replace("https://", "") }}</a>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+</body>
+</html>
