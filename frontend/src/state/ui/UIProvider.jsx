@@ -40,7 +40,10 @@ export default function UIProvider({ children }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showFiltersModal, setShowFiltersModal] = useState(false);
   const [showDownloadModal, setShowDownloadModal] = useState(false);
-  const [showCoverageModal, setShowCoverageModal] = useState(false);
+  const [showCoverageModal, setShowCoverageModal] = useState(
+    () =>
+      new URL(window.location.href).searchParams.get("timeCoverage") === "1",
+  );
   // Seeded from ?coverageAxis= so a link keeps it.
   const [coverageAxis, setCoverageAxis] = useState(() =>
     new URL(window.location.href).searchParams.get("coverageAxis") ===

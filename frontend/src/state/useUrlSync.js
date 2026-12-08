@@ -100,7 +100,8 @@ export default function UrlSync() {
     selectedTrajectory,
     mappedRecord,
   } = useSelection();
-  const { coverageAxis, taxonomyView, sidebarOpen } = useUI();
+  const { showCoverageModal, coverageAxis, taxonomyView, sidebarOpen } =
+    useUI();
   const [isPageLoad, setIsPageLoad] = useState(true);
 
   useEffect(() => {
@@ -177,6 +178,7 @@ export default function UrlSync() {
     if (!bathymetryVisible) obj.bathy = "false";
     if (griddapCoverageVisible) obj.griddap = "true";
     if (projection === "globe") obj.globe = "true";
+    if (showCoverageModal) obj.timeCoverage = "1";
     if (coverageAxis !== "timeline") obj.coverageAxis = coverageAxis;
     if (taxonomyView !== "sunburst") obj.taxonomy = taxonomyView;
     const combined = new URLSearchParams(obj);
@@ -208,6 +210,7 @@ export default function UrlSync() {
     highlightedRecord,
     selectedTrajectory,
     mappedRecord,
+    showCoverageModal,
     coverageAxis,
     taxonomyView,
     sidebarOpen,
