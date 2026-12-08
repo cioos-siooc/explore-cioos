@@ -4,7 +4,7 @@
 
 ## Requirements
 
-**Every filter and UI-window element must be parametrizable via the URL** — a link reproduces the view; `src/state/useUrlSync.js` owns and writes the format (rebuilt on every map pan, so a param it doesn't derive must be named in `PRESERVED_PARAMS` to survive one), each provider seeds back from the address on load, and the modal and sidebar flags in `src/state/ui/UIProvider.jsx` don't meet this yet.
+**Every filter and UI-window element must be parametrizable via the URL** — a link reproduces the view; `src/state/useUrlSync.js` owns and writes the format (rebuilt on every map pan, so a param it doesn't derive must be named in `PRESERVED_PARAMS` to survive one), each provider seeds back from the address on load, and the modal and sidebar flags in `src/state/ui/UIProvider.jsx` don't meet this yet (only the Coverage window does, via `?timeCoverage=1`).
 
 **Never build from scratch what a dependency already does** — reach for what is installed (`@turf/*`, `lodash-es`, `d3-scale`, `maplibre-gl`, `@mapbox/mapbox-gl-draw`, `react-data-table-component`, `react-plotly.js`, `react-bootstrap-icons`, `react-i18next`, `react-router`), or a well-scoped new dependency, before writing custom code.
 

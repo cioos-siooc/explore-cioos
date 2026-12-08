@@ -125,9 +125,10 @@ const timeLeadingAxis = (variables) => [timeCoordinateOf(variables)];
 // out of pointing the shared axis at a measurement.
 //
 // `colorRows` stacks several colour columns as rows of the panel grid rather
-// than columns when the axes drawn do not decide it (colorRowsFor). `section` opens a record of many profiles as a section: time
-// (else its track) across, depth down, shaded by its EOVs. `defaultMode` is the
-// plot type it opens in: a line joining a section's casts zigzags across it.
+// than columns when the axes drawn do not decide it (colorRowsFor).
+// `sectionVerticalFor` names the depth a record opens as a section against:
+// time (else its track) across, depth down, shaded by its EOVs. A glider is
+// published as a plain Trajectory, so a track whose depth varies is one too.
 const CDM_LAYOUTS = {
   Profile: {
     defaultPanelCount: 3,
@@ -142,8 +143,7 @@ const CDM_LAYOUTS = {
     sharedAxisFor: verticalCoordinate,
     leadingAxesFor: timeLeadingAxis,
     colorRows: true,
-    section: true,
-    defaultMode: "markers",
+    sectionVerticalFor: verticalCoordinate,
   },
   TrajectoryProfile: {
     defaultPanelCount: 3,
@@ -152,8 +152,7 @@ const CDM_LAYOUTS = {
     sharedAxisFor: verticalCoordinate,
     leadingAxesFor: trackLeadingAxes,
     colorRows: true,
-    section: true,
-    defaultMode: "markers",
+    sectionVerticalFor: verticalCoordinate,
   },
   TimeSeries: {
     defaultPanelCount: 3,
@@ -167,6 +166,10 @@ const CDM_LAYOUTS = {
     wanted: "track",
     sharedAxisFor: trackAxisFor,
     leadingAxesFor: trackLeadingAxes,
+    sectionVerticalFor: (variables) => {
+      const vertical = verticalCoordinate(variables);
+      return vertical && vertical.varies ? vertical : null;
+    },
   },
   Point: {
     orientation: ROWS,
@@ -174,6 +177,10 @@ const CDM_LAYOUTS = {
     sharedAxisFor: (variables) => preferWithData(measurementsOf(variables))[0],
   },
 };
+
+// A line joining a section's casts zigzags across it.
+const SECTION_MODE = "markers";
+const SECTION_COLOR_COUNT = 3;
 
 const layoutFor = (dataset) =>
   CDM_LAYOUTS[(dataset && dataset.cdm_data_type) || ""] || null;
@@ -465,8 +472,10 @@ function planOrBlockerFor(dataset, variables, data, oneProfile) {
   );
   if (!panelDefaults.length) return blocked(PLOT_BLOCKED.NO_MEASUREMENTS);
 
+  const vertical =
+    layout.sectionVerticalFor && layout.sectionVerticalFor(variables);
   const across =
-    layout.section &&
+    vertical &&
     (timeCoordinateOf(variables) ||
       layout.leadingAxesFor(variables).find(Boolean));
   if (across) {
@@ -475,7 +484,7 @@ function planOrBlockerFor(dataset, variables, data, oneProfile) {
       variables,
       data,
       across,
-      layout.defaultPanelCount,
+      SECTION_COLOR_COUNT,
     ).filter((columnName) =>
       colorCandidatesFor(variables).some(
         (variable) => variable.columnName === columnName,
@@ -486,21 +495,23 @@ function planOrBlockerFor(dataset, variables, data, oneProfile) {
     if (oneProfile) {
       return {
         plan: {
-          ...planFrom(dataset, COLUMNS, shared, variables, panelDefaults),
+          ...planFrom(dataset, COLUMNS, vertical, variables, panelDefaults),
           colorDefaults: colorDefaults.slice(0, 1),
+          defaultMode: SECTION_MODE,
         },
       };
     }
     const down = colocatedVerticalFor(
       variables,
       data,
-      shared.columnName,
+      vertical.columnName,
       colorDefaults,
     );
     return {
       plan: {
         ...planFrom(dataset, ROWS, across, variables, [down]),
         colorDefaults,
+        defaultMode: SECTION_MODE,
       },
     };
   }
@@ -544,7 +555,7 @@ function planFrom(dataset, orientation, shared, variables, panelDefaults) {
     panelDefaults,
     colorDefaults: [],
     colorRows: Boolean(layoutFor(dataset)?.colorRows),
-    defaultMode: layoutFor(dataset)?.defaultMode ?? null,
+    defaultMode: null,
   };
 }
 

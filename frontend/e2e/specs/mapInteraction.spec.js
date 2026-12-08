@@ -240,14 +240,20 @@ test.describe("pointing at markers and tracks", () => {
 
   test("closing the dataset a marker opened leaves it closed", async ({
     page,
-  }) => {
-    // On a phone the list rises over the page the click opened. Closing the
-    // page from there must not hand Back an entry that reopens it.
+  }, testInfo) => {
+    // Closing must not hand Back an entry that reopens the dataset. A phone
+    // closes it from the map card, wider screens from the page.
     await openScene(page);
     await clickUntil(page, LONE_MARKER.at, () =>
       expect(page).toHaveURL(/[?&]dataset=/, { timeout: 1_000 }),
     );
-    await page.getByTestId("sidebar-close-dataset").click();
+    await page
+      .getByTestId(
+        testInfo.project.name === "mobile"
+          ? "dataset-map-card-close"
+          : "sidebar-close-dataset",
+      )
+      .click();
     await expect(page).not.toHaveURL(/[?&]dataset=/);
     await page.waitForTimeout(1_000);
     await expect(page).not.toHaveURL(/[?&]dataset=/);
@@ -439,6 +445,18 @@ test.describe("drawing a spatial filter", () => {
     await clickAt(SHARED_MARKER.at);
     await expect(page).toHaveURL(/[?&]polygon=/);
     await expect(openCard(page)).toHaveCount(0);
+  });
+
+  test("a shared area without a camera opens framed on the area", async ({
+    page,
+  }) => {
+    await page.goto("/?lang=en&latMin=49&lonMin=-126&latMax=51&lonMax=-122");
+    await waitForMapReady(page);
+    await expect(page).toHaveURL(/[?&]lat=/);
+    const params = new URL(page.url()).searchParams;
+    expect(Number(params.get("zoom"))).toBeGreaterThan(4);
+    expect(Number(params.get("lat"))).toBeGreaterThan(48);
+    expect(Number(params.get("lat"))).toBeLessThan(52);
   });
 
   test("a shared box comes back editable, and stays a box", async ({

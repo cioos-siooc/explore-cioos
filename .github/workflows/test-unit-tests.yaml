@@ -1,37 +1,18 @@
-name: Unit Tests
+name: Web API Tests
 
 on:
   pull_request:
     branches:
       - main
       - "development*"
-  # Deploy is gated on the Integration Tests run for the pushed commit; these
-  # run on the same pushes so a deployable branch always has both results.
   push:
     branches:
-      - main
-      - development
+      - "development*"
+  # Pushes to main run it from deploy.yml, which gates staging on it.
+  workflow_call:
   workflow_dispatch:
 
 jobs:
-  unit-tests:
-    name: Python unit tests
-    timeout-minutes: 30
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.3
-        with:
-          version: "0.12.8"
-
-      - name: Install dependencies
-        run: uv sync --locked
-
-      - name: Run all unit tests
-        run: uv run pytest harvester/tests/unit downloader/tests
-
   web-api-unit-tests:
     name: Web API unit tests
     timeout-minutes: 10
@@ -62,26 +43,3 @@ jobs:
       - name: Run web-api route-contract tests
         working-directory: web-api
         run: npm run test:contract
-
-  frontend-unit-tests:
-    name: Frontend unit tests
-    timeout-minutes: 10
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install Node.js
-        uses: actions/setup-node@v7
-        with:
-          # Matches frontend/package.json engines and frontend/Dockerfile.
-          node-version: 26
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install dependencies
-        working-directory: frontend
-        run: npm ci --quiet
-
-      - name: Run frontend unit tests
-        working-directory: frontend
-        run: npm test

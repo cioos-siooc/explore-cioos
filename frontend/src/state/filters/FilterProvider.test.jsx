@@ -133,6 +133,17 @@ describe("FilterProvider", () => {
     expect(latest.depthFilterActive).toBe(true);
   });
 
+  it("selects a moved server from a link carrying its former URL", async () => {
+    await renderLoaded({
+      url: "/?erddapServers=https://cioosatlantic.ca/erddap",
+    });
+    expect(
+      latest.erddapServersSelected
+        .filter((s) => s.isSelected)
+        .map((s) => [s.url, s.title]),
+    ).toEqual([["https://erddap.cioosatlantic.ca/erddap", "CIOOS Atlantic"]]);
+  });
+
   it("treats a legacy includeObis=false with no server list as every server selected", async () => {
     await renderLoaded({ url: "/?includeObis=false" });
     expect(latest.erddapServersSelected.every((s) => s.isSelected)).toBe(true);

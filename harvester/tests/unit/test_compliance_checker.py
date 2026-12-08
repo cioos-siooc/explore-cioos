@@ -237,6 +237,7 @@ class TestIngestFlag:
         checker = _checker(ERDDAP_INFO_INGEST_FALSE_CSV)
         assert checker.cde_ingest_flag() is False
         assert checker.failure_reason_code == INGEST_FLAG_FALSE
+        assert "cde_ingest=" in checker.failure_details
 
     def test_cde_ingest_true_passes(self):
         checker = _checker()

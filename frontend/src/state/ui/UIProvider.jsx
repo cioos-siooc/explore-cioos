@@ -13,7 +13,7 @@ import { useChanged } from "../../utilities.jsx";
 import { usePersistentState } from "../usePersistentState.js";
 import { MINIMIZED_PARAM } from "../selection/previewParams.js";
 import { useSelection } from "../selection/SelectionProvider.jsx";
-import useMediaQuery, { SHORT_QUERY } from "./useMediaQuery.js";
+import useMediaQuery, { MOBILE_QUERY, SHORT_QUERY } from "./useMediaQuery.js";
 
 const UIContext = createContext();
 
@@ -36,10 +36,14 @@ export default function UIProvider({ children }) {
     useSelection();
 
   const wideScreen = useMediaQuery(WIDE_SCREEN_QUERY);
+  const isMobile = useMediaQuery(MOBILE_QUERY);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showFiltersModal, setShowFiltersModal] = useState(false);
   const [showDownloadModal, setShowDownloadModal] = useState(false);
-  const [showCoverageModal, setShowCoverageModal] = useState(false);
+  const [showCoverageModal, setShowCoverageModal] = useState(
+    () =>
+      new URL(window.location.href).searchParams.get("timeCoverage") === "1",
+  );
   // Seeded from ?coverageAxis= so a link keeps it.
   const [coverageAxis, setCoverageAxis] = useState(() =>
     new URL(window.location.href).searchParams.get("coverageAxis") ===
@@ -100,17 +104,25 @@ export default function UIProvider({ children }) {
 
   // Keyed on the pk: a results refresh hands the open dataset back as a new
   // object, which must not reopen a sidebar the user collapsed over it. A link
-  // to a minimized page skips only the reveal of the page it opened on.
-  const [openingMinimized, setOpeningMinimized] = useState(
-    () =>
-      new URL(window.location.href).searchParams.get(MINIMIZED_PARAM) === "1",
-  );
+  // to a minimized page skips only the reveals of what it opened on: the page,
+  // then its ?track=, which resolves a render later. A phone lands on the map
+  // with the dataset card, its page one tap away.
+  const [openingMinimized, setOpeningMinimized] = useState(() => {
+    const params = new URL(window.location.href).searchParams;
+    const minimized = params.get(MINIMIZED_PARAM) === "1";
+    return { page: minimized, track: minimized && params.has("track") };
+  });
   if (useChanged(inspectDataset?.pk) && inspectDataset) {
-    if (openingMinimized) setOpeningMinimized(false);
-    else setSidebarOpen(true);
+    if (openingMinimized.page) {
+      setOpeningMinimized((current) => ({ ...current, page: false }));
+    } else setSidebarOpen(!isMobile);
   }
 
-  useRevealSidebar(selectedTrajectory, Boolean, setSidebarOpen);
+  if (useChanged(selectedTrajectory) && selectedTrajectory) {
+    if (openingMinimized.track) {
+      setOpeningMinimized((current) => ({ ...current, track: false }));
+    } else setSidebarOpen(true);
+  }
 
   // Only a growing selection reveals the list (so the basket visibly grows on
   // a phone); unticking must not reopen a list the user put away.

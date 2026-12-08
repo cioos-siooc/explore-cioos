@@ -23,6 +23,7 @@ import { server } from "../../config";
 import reportError from "../../state/reportError.js";
 import fetchJson from "../../state/fetchJson.js";
 import {
+  AREA_CAMERA,
   boundsFromGeoJson,
   escapeHtml,
   formatInstant,
@@ -318,8 +319,9 @@ const DATA_STALE_OPACITY = 0.25;
 // the /pointQuery fetch.
 const DRAW_UPDATE_DEBOUNCE_MS = 300;
 // Hit-testing and re-filtering the hover layers on every frame of a sweep
-// trailed the cursor; settle first.
-const HOVER_DEBOUNCE_MS = 50;
+// trailed the cursor, and flashed a chip on every cell; wait for the cursor
+// to rest.
+const HOVER_DEBOUNCE_MS = 250;
 // Zoomed in, one or two cells are often all there is; falling back to the
 // catalogue-wide domain painted them pale. generateColorStops gives a
 // one-value range a mid shade.
@@ -3448,10 +3450,18 @@ export default function CreateMap({
     // Not the constructor's `bounds`: the padding that keeps the box clear of
     // the sidebar needs the canvas.
     if (initialView.lat === undefined) {
-      map.current.fitBounds(defaultMapBounds, {
-        padding: mapCoverPadding(map.current),
-        animate: false,
-      });
+      if (polygon) {
+        map.current.fitBounds(boundsFromGeoJson({ coordinates: polygon }), {
+          ...zoomToDatasetCamera(map.current),
+          ...AREA_CAMERA,
+          animate: false,
+        });
+      } else {
+        map.current.fitBounds(defaultMapBounds, {
+          padding: mapCoverPadding(map.current),
+          animate: false,
+        });
+      }
     }
     onMapReady(map.current);
 

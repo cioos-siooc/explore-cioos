@@ -41,6 +41,7 @@ import {
   useDebounce,
   createDataFilterQueryString,
   formatErddapServerName,
+  currentErddapUrl,
 } from "../../utilities.jsx";
 
 const FilterContext = createContext();
@@ -515,8 +516,12 @@ export default function FilterProvider({ children }) {
       },
     );
 
-    const erddapServersFromURL = erddapServers?.split(",") || [];
-    const erddapServersExcludedFromURL = excludeErddapServers?.split(",") || [];
+    const erddapServersFromURL = (erddapServers?.split(",") || []).map(
+      currentErddapUrl,
+    );
+    const erddapServersExcludedFromURL = (
+      excludeErddapServers?.split(",") || []
+    ).map(currentErddapUrl);
     // Legacy share links used includeObis=false with no server list to mean
     // "ERDDAP data only", which now reads as every server selected.
     const selectAllServers =

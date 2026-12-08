@@ -294,6 +294,26 @@ describe("AppShell (composition)", () => {
       expect(screen.getByTestId("top-bar")).toContainElement(card);
     });
 
+    it("is where a phone opens a dataset, the page one tap away", async () => {
+      setViewportWidth(MOBILE_WIDTH);
+      window.localStorage.setItem("cde.introSeen", "true");
+      const row = pointQueryFixture[0];
+      renderWithProviders(<AppShell />, {
+        providers: "app",
+        url: `/?dataset=${row.dataset_id}`,
+      });
+      const card = await screen.findByTestId(
+        "dataset-map-card",
+        {},
+        { timeout: 3000 },
+      );
+      expect(card).toHaveAccessibleName(row.title);
+      expect(screen.getByTestId("sidebar-datasets")).toHaveAttribute(
+        "data-expanded",
+        "false",
+      );
+    });
+
     it("is left for good from the card's close button", async () => {
       const { user } = await minimize();
       await user.click(screen.getByTestId("dataset-map-card-close"));
@@ -450,5 +470,27 @@ describe("AppShell deployment notices", () => {
     await waitFor(() => expect(served).toBe(2));
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(screen.queryByTestId("notice-toast")).not.toBeInTheDocument();
+  });
+
+  it("brings an everyVisit notice back on the next page load", async () => {
+    const user = userEvent.setup();
+    serveNotices([{ ...notice, everyVisit: true }]);
+    window.localStorage.setItem("cde.introSeen", "true");
+    const { unmount } = renderWithProviders(<AppShell />, {
+      providers: "app",
+    });
+    await screen.findByTestId("notice-toast");
+
+    await user.click(screen.getByRole("button", { name: "Close notice" }));
+    expect(screen.queryByTestId("notice-toast")).not.toBeInTheDocument();
+    expect(
+      JSON.parse(window.localStorage.getItem("cde.dismissedNotices") ?? "[]"),
+    ).toEqual([]);
+
+    unmount();
+    renderWithProviders(<AppShell />, { providers: "app" });
+    expect(await screen.findByTestId("notice-toast")).toHaveTextContent(
+      notice.en,
+    );
   });
 });
