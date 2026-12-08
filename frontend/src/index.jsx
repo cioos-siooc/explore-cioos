@@ -40,6 +40,17 @@ const HarvestDocs = lazy(() => import("./components/Harvest/HarvestDocs.jsx"));
 
 clearLegacyCookies();
 
+// A deploy deletes the previous build's chunks, so a tab opened before it
+// fails its next lazy import. Reload to fetch the new build (the URL carries
+// the state). A page this fresh is the new build already: reloading it again
+// would loop, so let that failure surface instead.
+const STALE_BUILD_MIN_AGE_MS = 10_000;
+window.addEventListener("vite:preloadError", (event) => {
+  if (performance.now() < STALE_BUILD_MIN_AGE_MS) return;
+  event.preventDefault();
+  window.location.reload();
+});
+
 const urlLanguage = new URL(window.location.href).searchParams.get("lang");
 
 // Screen readers pick their voice from <html lang>.
