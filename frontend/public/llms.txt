@@ -28,10 +28,9 @@ Other filters: `search` (full text; `searchIn=all` adds abstracts and keywords),
 
 Useful row fields: `pk`, `dataset_id`, `title`, `source_type` (`obis`, or null for ERDDAP), `cdm_data_type`, `eovs`, `erddap_server_url`, `erddap_url` (source landing page), `ckan_url` (catalogue record), `archive_url` (OBIS), `has_depth`.
 
-When filtering by area (`polygon` or a bounding box), a dataset matches if any of its coverage touches the area, so small areas pick up broad datasets:
+**Leave gridded datasets out unless the user asks for satellite, model or forecast, or HF radar (CODAR) data.** Those are the grids (`cdm_data_type=Grid`), and since they cover whole regions they match almost any search. Drop the Grid rows from `/pointQuery` results yourself. For routes that return a summary rather than rows (`/timeExtent`, `/coverageHistogram`) and for the app link, pass their `pk`s in `excludeDatasetPKs`. `/download/links` already leaves grids out.
 
-- **Grids** (`cdm_data_type=Grid`): satellite and model products covering the whole region. When the user wants observations collected on site, search once, then repeat the search with the grids' `pk`s in `excludeDatasetPKs`.
-- **OBIS** (`source_type=obis`): species occurrences, often from large collections (museums, citizen science, sighting networks) with only a few records in the area. Add `includeObis=false` unless the question is about species or biology.
+When filtering by area (`polygon` or a bounding box), a dataset matches if any of its coverage touches the area. OBIS datasets (`source_type=obis`) are species occurrences, often from large collections (museums, citizen science, sighting networks) with only a few records in the area. Add `includeObis=false` unless the question is about species or biology.
 
 ## 3. When the data was collected
 
