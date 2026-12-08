@@ -447,6 +447,18 @@ test.describe("drawing a spatial filter", () => {
     await expect(openCard(page)).toHaveCount(0);
   });
 
+  test("a shared area without a camera opens framed on the area", async ({
+    page,
+  }) => {
+    await page.goto("/?lang=en&latMin=49&lonMin=-126&latMax=51&lonMax=-122");
+    await waitForMapReady(page);
+    await expect(page).toHaveURL(/[?&]lat=/);
+    const params = new URL(page.url()).searchParams;
+    expect(Number(params.get("zoom"))).toBeGreaterThan(4);
+    expect(Number(params.get("lat"))).toBeGreaterThan(48);
+    expect(Number(params.get("lat"))).toBeLessThan(52);
+  });
+
   test("a shared box comes back editable, and stays a box", async ({
     page,
   }) => {
