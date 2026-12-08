@@ -11,7 +11,7 @@ if not os.getenv("GMAIL_USER"):
     load_dotenv(os.getcwd() + "/.env")
 
 
-def send_email(mail_to, mail_message_body, mail_subject):
+def send_email(mail_to, mail_message_body, mail_subject, mail_html=None):
     if "GMAIL_USER" not in envs:
         logger.error("GMAIL auth not configured")
         return
@@ -27,6 +27,8 @@ def send_email(mail_to, mail_message_body, mail_subject):
     msg["From"] = gmail_user
     msg["To"] = mail_to
     msg.set_content(mail_message_body)
+    if mail_html:
+        msg.add_alternative(mail_html, subtype="html")
 
     try:
         s = smtplib.SMTP_SSL("smtp.gmail.com", 465)

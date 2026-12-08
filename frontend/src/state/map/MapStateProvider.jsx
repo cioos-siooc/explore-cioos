@@ -109,9 +109,10 @@ function MapViewProvider({ rangeLevels, coverageRangeLevels, children }) {
     if (Object.values(shared).every((value) => value !== undefined)) {
       return shared;
     }
-    // No camera to restore: Map fits defaultMapBounds to the canvas and
-    // pushes the real view at first paint. Zoom 0 is under every zoom tier,
-    // as that fit is on an ordinary screen.
+    // No camera to restore: Map fits the shared polygon (else
+    // defaultMapBounds) to the canvas and pushes the real view at first
+    // paint. Zoom 0 is under every zoom tier, as that fit is on an ordinary
+    // screen.
     return { zoom: 0 };
   });
   const { zoom } = mapView;

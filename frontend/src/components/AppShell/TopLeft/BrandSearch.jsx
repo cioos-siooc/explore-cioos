@@ -56,6 +56,7 @@ export default function BrandSearch({ children }) {
           </h1>
           <div className="brandMinorItems">
             <FeedbackButton
+              openFromUrl
               className="brandMinorItem brandFeedback"
               size={20}
             />

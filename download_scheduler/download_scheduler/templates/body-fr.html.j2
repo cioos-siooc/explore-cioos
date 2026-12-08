@@ -1,0 +1,36 @@
+{% import "email_parts.html.j2" as ui %}
+{% if status == "failed" %}
+{{ ui.badge("error", "Échec du téléchargement") }}
+{{ ui.h1("Votre téléchargement a échoué") }}
+{% call ui.p() %}Nous avons été informés de l'échec de la requête et nous travaillons à la résoudre.{% endcall %}
+{% elif status == "no-data" %}
+{{ ui.badge("warn", "Aucune donnée") }}
+{{ ui.h1("Votre requête n'a trouvé aucune donnée") }}
+{% call ui.p() %}Veuillez réessayer avec une zone de sélection plus grande ou des filtres différents.{% endcall %}
+{% call ui.p() %}Le résultat de chaque jeu de données est indiqué dans le fichier README.md du paquet ci-dessous, disponible pendant {{ retention_days }} jours.{% endcall %}
+{{ ui.button(download_url, "Télécharger le rapport") }}
+{% else %}
+{% if status == "over-limit" %}
+{{ ui.badge("warn", "Téléchargement tronqué") }}
+{{ ui.h1("Votre téléchargement est prêt, mais a été tronqué") }}
+{% call ui.p() %}La limite de téléchargement de l'Explorateur de Données du SIOOC a été atteinte. Si nécessaire, veuillez réessayer avec une zone de sélection plus petite ou des filtres plus sélectifs.{% endcall %}
+{% else %}
+{{ ui.badge("success", "Téléchargement terminé") }}
+{{ ui.h1("Votre téléchargement est prêt") }}
+{% call ui.p() %}Le téléchargement par l'Explorateur de Données du SIOOC s'est terminé correctement.{% endcall %}
+{% endif %}
+{{ ui.button(download_url, "Télécharger vos données (.zip)") }}
+{% call ui.p(muted=True) %}Disponible pendant {{ retention_days }} jours, après quoi il est supprimé. Ou copiez ce lien : {{ ui.link(download_url) }}{% endcall %}
+{% if failed_datasets %}
+{{ ui.callout("warn", "Certains jeux de données n'ont pas pu être inclus", failed_datasets, "reason_fr", "Réponse de la source :") }}
+{% endif %}
+{% if fallback_datasets %}
+{{ ui.callout("info", "Livrés en CSV plutôt que dans le format choisi", fallback_datasets, "reason_fr") }}
+{% endif %}
+{{ ui.h2("Contenu du zip") }}
+{% call ui.p() %}Le fichier <strong>README.md</strong> indique ce qui a été inclus et pourquoi certains jeux de données ne l'ont pas été. Le dossier <strong>data</strong> contient un dossier par jeu de données avec ses données, sa citation et ses métadonnées sources; le dossier <strong>citation</strong> regroupe toutes les citations dans citations.txt (aussi .bib et .ris) et toutes les licences dans licences.txt. Veuillez citer chaque jeu de données utilisé.{% endcall %}
+{% if dataset_urls %}
+{{ ui.h2("Sources") }}
+{{ ui.sources(dataset_urls) }}
+{% endif %}
+{% endif %}

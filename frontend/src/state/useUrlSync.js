@@ -40,6 +40,21 @@ const PRESERVED_PARAMS = [
   ...PLOT_PARAMS,
 ];
 
+// Enough decimals for the restored centre to land within about a pixel at that
+// zoom (one pixel spans ~360 / (512 * 2^zoom) degrees), plus one for Mercator
+// stretching at high latitudes. bounds is never read back from a link.
+function cameraParams({ lat, lon, zoom }) {
+  const decimals = Math.max(
+    0,
+    Math.ceil(Math.log10((512 * 2 ** zoom) / 360)) + 1,
+  );
+  return {
+    ...(lat !== undefined ? { lat: Number(lat.toFixed(decimals)) } : {}),
+    ...(lon !== undefined ? { lon: Number(lon.toFixed(decimals)) } : {}),
+    zoom: Number(zoom.toFixed(2)),
+  };
+}
+
 export default function UrlSync() {
   const [searchParams] = useSearchParams();
   const { i18n } = useTranslation();
@@ -85,7 +100,8 @@ export default function UrlSync() {
     selectedTrajectory,
     mappedRecord,
   } = useSelection();
-  const { coverageAxis, taxonomyView, sidebarOpen } = useUI();
+  const { showCoverageModal, coverageAxis, taxonomyView, sidebarOpen } =
+    useUI();
   const [isPageLoad, setIsPageLoad] = useState(true);
 
   useEffect(() => {
@@ -104,7 +120,7 @@ export default function UrlSync() {
       polygon ? createSelectionQueryString(polygon) : "",
     );
     const obj = {
-      ...mapView,
+      ...cameraParams(mapView),
       ...Object.fromEntries(filterParams),
       ...Object.fromEntries(selectionParams),
       ...(areaPlace
@@ -162,6 +178,7 @@ export default function UrlSync() {
     if (!bathymetryVisible) obj.bathy = "false";
     if (griddapCoverageVisible) obj.griddap = "true";
     if (projection === "globe") obj.globe = "true";
+    if (showCoverageModal) obj.timeCoverage = "1";
     if (coverageAxis !== "timeline") obj.coverageAxis = coverageAxis;
     if (taxonomyView !== "sunburst") obj.taxonomy = taxonomyView;
     const combined = new URLSearchParams(obj);
@@ -193,6 +210,7 @@ export default function UrlSync() {
     highlightedRecord,
     selectedTrajectory,
     mappedRecord,
+    showCoverageModal,
     coverageAxis,
     taxonomyView,
     sidebarOpen,
