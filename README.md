@@ -66,10 +66,10 @@ names; setting them in `.env` does nothing.
 
 `NOTICES` puts per-deployment messages (such as a beta notice) in a toast and
 in the About window: a JSON array of `{"id", "en", "fr"?, "starts"?, "expires"?,
-"tone"?, "background"?, "icon"?, "css"?}` with markdown text, example
+"tone"?, "background"?, "icon"?, "css"?, "everyVisit"?}` with markdown text, example
 in `.env.sample`. The frontend container writes it to `/notices.json` at start,
 so changing it needs a restart, not a rebuild. Closing a toast is remembered
-per `id`; it shows from `starts` and is hidden from `expires` (both optional).
+per `id` (or, with `"everyVisit": true`, only until the next page load); it shows from `starts` and is hidden from `expires` (both optional).
 
 ## Harvesting
 
@@ -265,12 +265,12 @@ exactly one deploy job runs. A tag other than these is rejected:
 | push to `main` | — | staging | `main` |
 | `vX.Y.Z` tag | full release | production | `main`, with a successful staging deployment of the same commit |
 
-Before any deploy, `release` waits for the Integration Tests of the same push or
-release to pass. Visual regression runs on PRs to `main`, pushes to `main` and
-releases. A release must be a full release, not a draft or prerelease; prereleases deploy nothing.
-Production's extra gate reads GitHub's deployment records: the
-`vX.Y.Z` commit must have been deployed to staging successfully by its push to
-`main`.
+A push to `main` runs Integration Tests, Web API Tests and Frontend Tests inside
+the Deploy run; staging deploys only if all three pass. Visual regression runs
+on PRs to `main` and pushes to `main`. A release must be a full release, not a
+draft or prerelease; prereleases deploy nothing. A release doesn't re-run the
+tests: production's gate reads GitHub's deployment records, and the `vX.Y.Z`
+commit must have been deployed to staging successfully by its push to `main`.
 
 ```bash
 git push origin main                                                    # staging
@@ -278,7 +278,7 @@ gh release create v1.2.0 --target main                                 # product
 ```
 
 Staging runs on one Juno host, served at `beta.explore.cioos.ca` for now (its
-`NOTICES` keeps the beta banner); production is another host. Both run over
+`NOTICES` shows a staging banner); production is another host. Both run over
 WireGuard through the shared `cioos-deploy-docker-compose` action, pinned to
 the deployed commit. To
 roll back or redeploy, dispatch Deploy with an existing published release tag

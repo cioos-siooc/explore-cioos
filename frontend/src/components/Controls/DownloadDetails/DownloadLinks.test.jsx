@@ -53,25 +53,15 @@ let saved;
 
 // Stands in for DownloadDetails, which builds the links from the package
 // format and the time/depth/polygon switches.
-function Harness({
-  rows = [erddapRow, obisRow],
-  polygonFiltered = false,
-  filtered = true,
-}) {
+function Harness({ rows = [erddapRow, obisRow], polygon, filtered = true }) {
   const constraints = downloadConstraints({
     query,
     byTime: filtered,
     byDepth: filtered,
-    byPolygon: polygonFiltered,
+    byPolygon: polygon,
   });
   const links = buildDownloadLinks(rows, "csv", constraints);
-  return (
-    <DownloadLinks
-      count={rows.length}
-      links={links}
-      polygonFiltered={polygonFiltered}
-    />
-  );
+  return <DownloadLinks count={rows.length} links={links} />;
 }
 
 function open(props = {}) {
@@ -130,10 +120,31 @@ describe("DownloadLinks", () => {
     expect(csvButton()).toBeEnabled();
   });
 
-  it("is still offered under a polygon filter, flagged as not applying it", () => {
-    open({ polygonFiltered: true });
+  it("is still offered under a traced polygon, flagged as not applying it", () => {
+    open({
+      polygon: [
+        [-65, 44],
+        [-62, 44],
+        [-63, 45],
+        [-65, 44],
+      ],
+    });
     expect(panel()).toHaveTextContent(/polygon isn't applied/i);
     expect(csvButton()).toBeEnabled();
+  });
+
+  it("drops the polygon note when ERDDAP links carry a drawn rectangle", () => {
+    open({
+      rows: [erddapRow],
+      polygon: [
+        [-65, 44],
+        [-62, 44],
+        [-62, 45],
+        [-65, 45],
+        [-65, 44],
+      ],
+    });
+    expect(panel()).not.toHaveTextContent(/polygon isn't applied/i);
   });
 
   it("says what the links could not carry", () => {

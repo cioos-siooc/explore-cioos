@@ -26,6 +26,14 @@ describe("GET /datasetRecordsList", () => {
     expect(res.body).toEqual({ pk: "last" });
   });
 
+  it("returns an empty record list when the filters exclude the dataset", async () => {
+    const res = await request(app).get(
+      "/datasetRecordsList?datasetPKs=42&organizations=16",
+    );
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ profiles: [] });
+  });
+
   it("returns 400 when datasetPKs is missing", async () => {
     const res = await request(app).get("/datasetRecordsList");
     expect(res.status).toBe(400);
