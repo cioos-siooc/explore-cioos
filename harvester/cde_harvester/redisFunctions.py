@@ -16,7 +16,9 @@ from cde_harvester.user_agent import HEADERS
 
 # web-api on the compose network: not out through the WAF, and not through
 # nginx, whose 60 s proxy timeout 504'd the unfiltered /legend on every warm-up
-# on beta. nginx only strips the /api prefix, so apicache stores the same entry.
+# on beta (nginx/nginx.conf now gives the slow routes 300 s, matching
+# CACHE_WARM_SLOW_TIMEOUT_SECONDS below, but direct is still cheaper). nginx
+# only strips the /api prefix, so apicache stores the same entry.
 CACHE_WARM_URL = os.environ.get("CACHE_WARM_URL", "http://web-api:5000")
 CACHE_WARM_TIMEOUT_SECONDS = 60
 CACHE_WARM_SLOW_TIMEOUT_SECONDS = 300

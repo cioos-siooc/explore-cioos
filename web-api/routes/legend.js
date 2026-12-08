@@ -15,6 +15,7 @@ const {
   countAggregate,
 } = require("../utils/hexMetric");
 const { FINE } = require("../utils/hexTiers");
+const { coalesceInFlight } = require("../utils/coalesceInFlight");
 const {
   erddapVisible,
   obisVisible,
@@ -117,13 +118,13 @@ function rampRange() {
  */
 const slowRoute = pipeline({ cacheFor: SLOW_ROUTE_CACHE_DURATION });
 
-router.get("/", ...slowRoute, async (req, res) => {
-  const filters = await createDBFilter(req.query);
+async function computeLegend(query) {
+  const filters = await createDBFilter(query);
   // Must match the metric the tiles were requested with, or the ramp domain
   // won't match the numbers being ramped.
-  const metric = parseMetric(req.query.metric);
-  const includeObis = obisVisible(req.query);
-  const includeProfiles = erddapVisible(req.query);
+  const metric = parseMetric(query.metric);
+  const includeObis = obisVisible(query);
+  const includeProfiles = erddapVisible(query);
 
   // DRAWN_AS_POINT gates profiles out of every tier so the ranges match the
   // tiles, which keep large-region features off the map entirely.
@@ -212,7 +213,7 @@ router.get("/", ...slowRoute, async (req, res) => {
   // The frontend sends only the filter query to /legend, not the data-layer
   // toggles, so includeTrajectory defaults to on here.
   const includeTrajectoryCells =
-    req.query.includeTrajectory !== "false" && includeProfiles;
+    query.includeTrajectory !== "false" && includeProfiles;
   // dbFilter emits unqualified time_min/depth_min/... predicates, so every
   // branch must carry those columns or the statement fails to parse.
   const trajectoryCoverageBranch = `SELECT hex_pk AS hex_1_pk, dataset_pk, ${metricValueExpr("trajectory_hexes", metric)},
@@ -261,11 +262,24 @@ router.get("/", ...slowRoute, async (req, res) => {
     }),
   ]);
 
-  res.send(
+  return (
     rows && {
       recordsCount: rows.rows[0],
       coverageCount: coverageRows.rows[0],
-    },
+    }
+  );
+}
+
+// A cold /legend takes tens of seconds, and apicache only stores the response
+// once it is done: concurrent misses for the same URL (visitors arriving
+// mid-warm-up, the harvester's warm-up itself) wait on one query instead of
+// each running their own. Keyed on the full URL because the filters and
+// metric all come from the query string.
+const legendInFlight = coalesceInFlight();
+
+router.get("/", ...slowRoute, async (req, res) => {
+  res.send(
+    await legendInFlight(req.originalUrl, () => computeLegend(req.query)),
   );
 });
 
