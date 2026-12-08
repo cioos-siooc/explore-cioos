@@ -107,17 +107,6 @@ describe("UrlSync", () => {
     expect(params().get("lon")).toBe("-123.3656444");
   });
 
-  it("leaves the track date out while it is today, and writes one scrubbed away", async () => {
-    renderWithProviders(<Probe />, { providers: "app" });
-    await waitFor(() => expect(hooks.filters.catalogLoaded).toBe(true));
-    act(() => hooks.mapView.setMapView({ lat: 50, lon: -125, zoom: 6 }));
-    await waitFor(() => expect(params().get("zoom")).toBe("6"));
-    expect(params().has("scrubTime")).toBe(false);
-
-    act(() => hooks.mapState.setScrubTime("2020-06-01"));
-    await waitFor(() => expect(params().get("scrubTime")).toBe("2020-06-01"));
-  });
-
   it("keeps a param written after its last render, as when widening while the page settles", async () => {
     renderWithProviders(<Probe />, {
       providers: "app",

@@ -23,7 +23,6 @@ import {
   WIDE_PARAM,
 } from "./selection/previewParams.js";
 import { defaultTrailingDays } from "../components/config.js";
-import { todayIso } from "../components/Controls/TimeRail/timeAxis.js";
 import { useFilters } from "./filters/FilterProvider.jsx";
 import { useMapState, useMapView } from "./map/MapStateProvider.jsx";
 import { useSelection } from "./selection/SelectionProvider.jsx";
@@ -164,8 +163,7 @@ export default function UrlSync() {
       obj.tracks = "false";
     }
     if (tracksMode && anyTrajectoryLayerOn(dataLayers)) {
-      // Today is what a link without one opens on.
-      if (scrubTime !== todayIso()) obj.scrubTime = scrubTime;
+      obj.scrubTime = scrubTime;
       if (trailingDays !== defaultTrailingDays) obj.trail = trailingDays;
     }
     const layersChosen = (choice) =>
