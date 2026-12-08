@@ -1,5 +1,5 @@
 import * as React from "react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { screen } from "@testing-library/react";
 
 import { renderWithProviders } from "../../../test/renderWithProviders.jsx";
@@ -97,5 +97,52 @@ describe("FeedbackButton", () => {
     const button = screen.getByRole("button");
     expect(button).toHaveClass("feedbackButton");
     expect(button.querySelector("svg")).toHaveAttribute("width", "30");
+  });
+
+  describe("?feedback in the address (the download email's footer link)", () => {
+    async function renderFresh(ui) {
+      // The param is read once at import, so each case needs a fresh module.
+      vi.resetModules();
+      const { default: Fresh } = await import("./FeedbackButton.jsx");
+      return renderWithProviders(ui(Fresh));
+    }
+
+    function mockForm() {
+      const form = {
+        removeFromDom: vi.fn(),
+        appendToDom: vi.fn(),
+        open: vi.fn(),
+      };
+      getFeedback.mockReturnValue({
+        createForm: vi.fn().mockResolvedValue(form),
+      });
+      return form;
+    }
+
+    afterEach(() => window.history.replaceState(null, "", "/"));
+
+    it("opens the form once on load from the instance that asks for it", async () => {
+      window.history.replaceState(null, "", "/?feedback");
+      const form = mockForm();
+
+      await renderFresh((Button) => (
+        <>
+          <Button openFromUrl />
+          <Button openFromUrl />
+        </>
+      ));
+
+      await vi.waitFor(() => expect(form.open).toHaveBeenCalled());
+      expect(form.open).toHaveBeenCalledTimes(1);
+    });
+
+    it("stays closed without the param", async () => {
+      const form = mockForm();
+
+      await renderFresh((Button) => <Button openFromUrl />);
+
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(form.open).not.toHaveBeenCalled();
+    });
   });
 });

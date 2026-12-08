@@ -1,0 +1,74 @@
+{#- Mail clients drop <style> unpredictably, so every style is inline. Colours
+    are the CIOOS tokens of frontend/src/components/theme.css. -#}
+{% set font = "Montserrat, 'Segoe UI', Helvetica, Arial, sans-serif" %}
+{% set display = "Sora, Montserrat, 'Segoe UI', Helvetica, Arial, sans-serif" %}
+{% set tones = {
+  "success": ("#c6e3df", "#295f57"),
+  "warn": ("#fdf3da", "#7a5500"),
+  "error": ("#fbe3e6", "#b3263a"),
+  "info": ("#eef6f4", "#0f6d8e"),
+} %}
+
+{% macro badge(tone, label) -%}
+<span style="display:inline-block;padding:4px 12px;border-radius:999px;background:{{ tones[tone][0] }};color:{{ tones[tone][1] }};font-family:{{ font }};font-size:12px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;">{{ label }}</span>
+{%- endmacro %}
+
+{% macro h1(text) -%}
+<h1 style="margin:16px 0 8px;font-family:{{ display }};font-size:24px;line-height:1.3;font-weight:700;color:#152f37;">{{ text }}</h1>
+{%- endmacro %}
+
+{% macro h2(text) -%}
+<h2 style="margin:32px 0 8px;font-family:{{ display }};font-size:17px;line-height:1.4;font-weight:600;color:#152f37;">{{ text }}</h2>
+{%- endmacro %}
+
+{% macro p(muted=False) -%}
+<p style="margin:0 0 16px;font-family:{{ font }};font-size:{{ '13px' if muted else '15px' }};line-height:1.6;color:{{ '#607277' if muted else '#152f37' }};">{{ caller() }}</p>
+{%- endmacro %}
+
+{% macro link(url, text=None) -%}
+<a href="{{ url }}" style="color:#295f57;text-decoration:underline;word-break:break-all;">{{ text or url }}</a>
+{%- endmacro %}
+
+{% macro button(url, label) -%}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 16px;">
+  <tr>
+    <td bgcolor="#52a79b" style="border-radius:8px;">
+      <a href="{{ url }}" style="display:inline-block;padding:14px 28px;font-family:{{ font }};font-size:16px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:8px;">{{ label }}</a>
+    </td>
+  </tr>
+</table>
+{%- endmacro %}
+
+{% macro callout(tone, title, items, reason_key, error_label=None) -%}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 0;">
+  <tr>
+    <td style="padding:16px 20px;background:{{ tones[tone][0] }};border-radius:8px;font-family:{{ font }};color:#152f37;">
+      <div style="margin:0 0 8px;font-size:14px;font-weight:600;color:{{ tones[tone][1] }};">{{ title }}</div>
+      {% for item in items %}
+      <div style="margin:8px 0 0;font-size:14px;line-height:1.5;">
+        <strong>{{ item.dataset_id }}</strong> — {{ item[reason_key] }}.
+        {% if error_label and item.error %}
+        <div style="margin:4px 0 0;font-family:'Courier New', monospace;font-size:12px;line-height:1.4;color:#607277;word-break:break-word;">{{ error_label }} {{ item.error }}</div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </td>
+  </tr>
+</table>
+{%- endmacro %}
+
+{% macro sources(datasets) -%}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  {% for d in datasets %}
+  <tr>
+    <td style="padding:12px 0;border-top:1px solid #dce8e5;font-family:{{ font }};font-size:14px;line-height:1.5;color:#152f37;">
+      <div style="font-weight:600;">{{ d.label }}</div>
+      <div style="margin-top:4px;font-size:13px;">
+        <a href="{{ d.source_url }}" style="color:#295f57;">{{ d.source_label }}</a>
+        {% if d.ckan_url %}<span style="color:#607277;">&nbsp;·&nbsp;</span><a href="{{ d.ckan_url }}" style="color:#295f57;">CKAN</a>{% endif %}
+      </div>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{%- endmacro %}
