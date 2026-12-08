@@ -318,6 +318,16 @@ def test_search_link_falls_back_to_the_explorer(sent, monkeypatch):
     assert "Rouvrir votre recherche dans l'Explorateur de données : https://explore.example.ca" in sent[0][1]
 
 
+@pytest.mark.parametrize("language,label", [("en", "Send us feedback: "), ("fr", "Envoyez-nous vos commentaires : ")])
+def test_footer_links_the_explorer_feedback_form_in_the_email_language(sent, monkeypatch, language, label):
+    monkeypatch.setenv("APP_URL", "https://explore.example.ca")
+    ds.email_user("a@b.ca", "completed", "z.zip", _report(_erddap_dataset()), language)
+
+    _, body, _, html = sent[0]
+    assert f"{label}https://explore.example.ca/?lang={language}&feedback" in body
+    assert f'href="https://explore.example.ca/?lang={language}&amp;feedback"' in html
+
+
 # --------------------------------------------------------------------------
 # SMTP layer
 # --------------------------------------------------------------------------

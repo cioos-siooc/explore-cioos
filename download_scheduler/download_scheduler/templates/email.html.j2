@@ -49,6 +49,8 @@
             <strong>{{ org }}</strong><br>
             <span style="color:#d0d6d7;">{{ "CIOOS Data Explorer" if lang == "en" else "Explorateur de données du SIOOC" }}</span><br>
             <a href="{{ app_url }}" style="color:#c6e3df;">{{ app_url | replace("https://", "") }}</a>
+            <span style="color:#d0d6d7;">&nbsp;·&nbsp;</span>
+            <a href="{{ feedback_url }}" style="color:#c6e3df;">{{ "Send us feedback" if lang == "en" else "Envoyez-nous vos commentaires" }}</a>
           </td>
         </tr>
       </table>

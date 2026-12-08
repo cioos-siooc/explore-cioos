@@ -178,6 +178,8 @@ def email_user(email, status, zip_filename, downloader_output, language, explore
         "app_url": app_url,
         # Reopens the explorer on the selection; jobs queued before web-api stored it lack one.
         "search_url": explorer_url or app_url,
+        # The explorer opens its feedback form on ?feedback.
+        "feedback_url": f"{app_url}/?lang={lang}&feedback",
         "dataset_urls": dataset_urls,
         "download_url": download_url,
         "status": status,
