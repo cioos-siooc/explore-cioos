@@ -260,6 +260,34 @@ describe("UrlSync", () => {
     await waitFor(() => expect(params().get("coverageAxis")).toBe("seasonal"));
   });
 
+  it("records the coverage window only while it is open", async () => {
+    renderWithProviders(<Probe />, { providers: "app" });
+    await waitFor(() =>
+      expect(screen.getByTestId("ready")).toHaveTextContent("loaded"),
+    );
+    expect(params().has("timeCoverage")).toBe(false);
+
+    act(() => hooks.ui.setShowCoverageModal(true));
+    await waitFor(() => expect(params().get("timeCoverage")).toBe("1"));
+
+    act(() => hooks.ui.setShowCoverageModal(false));
+    await waitFor(() => expect(params().has("timeCoverage")).toBe(false));
+  });
+
+  it("opens the coverage window from a link, on the axis it carries", async () => {
+    renderWithProviders(<Probe />, {
+      providers: "app",
+      url: "/?timeCoverage=1&coverageAxis=seasonal",
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("ready")).toHaveTextContent("loaded"),
+    );
+    expect(hooks.ui.showCoverageModal).toBe(true);
+    expect(hooks.ui.coverageAxis).toBe("seasonal");
+    await waitFor(() => expect(params().get("timeCoverage")).toBe("1"));
+    expect(params().get("coverageAxis")).toBe("seasonal");
+  });
+
   it("records the taxonomy chart only when it is the tree", async () => {
     renderWithProviders(<Probe />, { providers: "app" });
     await waitFor(() =>
