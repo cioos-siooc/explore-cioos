@@ -767,9 +767,18 @@ export default function SelectionProvider({ children }) {
         setDatasetPreview(preview);
         setPreviewError(failure);
         setRecordLoading(false);
-        if (failure && failure.code === PREVIEW_ERROR.ERDDAP_UNAVAILABLE) {
-          // An outage is worth reporting; an empty or unknown record is not.
-          reportError("preview upstream failure", new Error(previewUrl));
+        // An outage is worth reporting; an empty or unknown record is not. A
+        // failure carrying its erddapQuery was declared, and reported, by the
+        // API; only one with no answer from the API (a proxy's 502/504) is
+        // reported from here, under one title so outages group.
+        if (
+          failure?.code === PREVIEW_ERROR.ERDDAP_UNAVAILABLE &&
+          !failure.erddapQuery
+        ) {
+          reportError(
+            "preview upstream failure",
+            new Error("/preview gave no answer"),
+          );
         }
       });
     return () => {
