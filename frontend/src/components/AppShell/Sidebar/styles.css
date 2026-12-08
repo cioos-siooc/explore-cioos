@@ -3,16 +3,18 @@
 
 /* Transparent shell: empty space stays click-through to the map. */
 .sidebar {
+  --sidebar-inset: 12px;
+
   position: fixed;
 
   /* --cioos-top-bar-space is published by TopControls (0 once the bar sits
      clear of this column). */
-  top: max(12px, var(--cioos-top-bar-space, 0px));
-  left: 12px;
+  top: max(var(--sidebar-inset), var(--cioos-top-bar-space, 0px));
+  left: var(--sidebar-inset);
 
   /* --cioos-time-bar-space is 0 unless TimeBar is mounted; undone past 1944px
      (see below). */
-  bottom: calc(12px + var(--cioos-time-bar-space, 0px));
+  bottom: calc(var(--sidebar-inset) + var(--cioos-time-bar-space, 0px));
   z-index: var(--cioos-z-shell, 30);
   display: flex;
   flex-direction: column;
@@ -25,12 +27,39 @@
    reaches this column. Update if --cioos-sidebar-width or that cap changes. */
 @media (min-width: 1944px) {
   .sidebar {
-    bottom: 12px;
+    bottom: var(--sidebar-inset);
+  }
+}
+
+/* Here the open column has the top bar beside it (TopControls' besideSidebar),
+   so it opens full height rather than waiting for the bar's slide to end
+   before --cioos-top-bar-space drops to 0. The height bound keeps the phone
+   layout's inset winning. */
+@media (min-width: 1000px) and (min-height: 501px) {
+  .sidebar:not(.wide):has(> .sidebarDatasets.expanded) {
+    top: var(--sidebar-inset);
   }
 }
 
 .sidebar > * {
   pointer-events: auto;
+}
+
+/* The card widened over the map (useWideView), above the rest of the
+   shell but under any dialog. Phones never get here: the card is already a
+   full-screen sheet. */
+.sidebar.wide {
+  left: 50%;
+  z-index: calc(var(--cioos-z-dock) + 1);
+  width: min(1280px, calc(100vw - 24px));
+  transform: translateX(-50%);
+}
+
+.sidebarScrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--cioos-z-dock);
+  background-color: var(--cioos-backdrop);
 }
 
 /* Datasets card */
@@ -49,18 +78,20 @@
   box-shadow: var(--cioos-shadow-3d);
 
   /* A transition on the resting position rather than keyframes, so either
-     control travels the card. `visibility` makes the parked card inert; being
-     discrete it flips at the end of the transition, never mid-flight. */
+     control travels the card. `visibility` makes the parked card inert: it
+     flips once the card has left, but at once on the way in, so the Datasets
+     button can focus the first card in the same frame. */
   transform: translateX(calc(-100% - 16px)) var(--cioos-perspective);
   visibility: hidden;
   transition:
     transform 0.32s cubic-bezier(0.22, 0.8, 0.3, 1),
-    visibility 0.32s;
+    visibility 0s 0.32s;
 }
 
 .sidebarDatasets.expanded {
   transform: translateX(0) var(--cioos-perspective);
   visibility: visible;
+  transition-delay: 0s;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -146,12 +177,13 @@
   background-color: var(--cioos-teal-light);
 }
 
-/* The last thing to give up room: the mode label shrinks first. */
+/* Pushes the window buttons to the far end. */
 .datasetsBackButton {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   flex: 0 0 auto;
+  margin-right: auto;
   padding: 5px 12px 5px 8px;
   border: 1px solid var(--cioos-primary);
   border-radius: var(--cioos-radius-pill);
@@ -159,7 +191,7 @@
   font: inherit;
   font-size: var(--cioos-font-size-sm);
   font-weight: 700;
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
   white-space: nowrap;
   cursor: pointer;
   transition:
@@ -169,7 +201,7 @@
 
 .datasetsBackButton:hover {
   background-color: var(--cioos-white);
-  border-color: var(--cioos-primary-700);
+  border-color: var(--cioos-primary-800);
 }
 
 .datasetsBackButtonIcon {
@@ -192,25 +224,6 @@
 .datasetsBackButton:focus-visible {
   outline: none;
   box-shadow: var(--cioos-focus);
-}
-
-/* Shrinks before the back button and clips rather than pushing the chevron
-   off the end. */
-.datasetsBannerMode {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  flex: 0 1 auto;
-  margin-left: auto;
-  overflow: hidden;
-  font-family: var(--cioos-font-display);
-  font-size: var(--cioos-font-size-2xs);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  white-space: nowrap;
-  color: var(--cioos-primary-700);
 }
 
 .sidebarBody {
@@ -242,7 +255,7 @@
   margin: 0;
   font-size: var(--cioos-font-size-xs);
   line-height: 1.4;
-  color: var(--cioos-ink-60);
+  color: var(--cioos-ink-80);
 }
 
 /* The same glyph the dataset cards are ticked with. */
@@ -253,14 +266,38 @@
   color: var(--cioos-primary);
 }
 
-.sidebarFooterHintMore {
-  display: inline-flex;
-  vertical-align: -2px;
-  margin-left: 4px;
+.sidebarFooterAddAll {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--cioos-primary-700);
+  font: inherit;
+  font-weight: 600;
+  color: var(--cioos-primary-800);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.sidebarFooterAddAll:hover {
+  color: var(--cioos-navy);
+}
+
+.sidebarFooterAddAll:focus-visible {
+  outline: 2px solid var(--cioos-primary-800);
+  outline-offset: 2px;
+  border-radius: var(--cioos-radius-sm);
+}
+
+.sidebarFooterHintMore {
+  display: inline-flex;
+  vertical-align: -2px;
+
+  /* A 24px target around the 13px icon, without growing the line. */
+  margin: -6px -6px -6px -2px;
+  padding: 6px;
+  border: 0;
+  background: none;
+  color: var(--cioos-primary-800);
   cursor: pointer;
 }
 
@@ -279,7 +316,7 @@
   gap: 8px;
   flex-shrink: 0;
   padding: 6px 14px;
-  border: 1px solid var(--cioos-primary-700);
+  border: 1px solid var(--cioos-primary-800);
   border-radius: var(--cioos-radius);
   background-color: var(--cioos-primary);
   font: inherit;
@@ -290,7 +327,7 @@
 }
 
 .sidebarDownloadButton:hover:not(:disabled) {
-  background-color: var(--cioos-primary-700);
+  background-color: var(--cioos-primary-800);
 }
 
 /* A washed-out fill instead of a faded one: the teal at 45% left its white
@@ -338,6 +375,38 @@
   }
 }
 
+/* Short screens (a laptop, or a 1080p monitor at 125-150% scaling): the fixed
+   chrome gives up height to the list. The phone rules below still win. */
+@media (min-width: 701px) and (max-height: 860px) {
+  .sidebar {
+    --sidebar-inset: 8px;
+  }
+
+  .datasetsHeader {
+    padding: 8px 12px;
+  }
+
+  .datasetsHeaderSubtitle {
+    display: none;
+  }
+
+  .sidebarFooter {
+    padding: 6px 10px;
+  }
+
+  /* The (?) still opens the explanation the sentence summarizes. */
+  .sidebarFooterHintIcon,
+  .sidebarFooterHint > span {
+    display: none;
+  }
+
+  .sidebarDownloadText {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+  }
+}
+
 /* Mobile: the card covers the screen, top bar included, and parks below the
    bottom edge when closed. */
 @media (max-width: 700px), (max-height: 500px) {
@@ -369,24 +438,34 @@
     border: none;
     border-radius: 0;
     box-shadow: none;
+
+    /* Down here the sheet is the screen, so it rises from the bottom edge, at
+       the other sheets' pace (modalStyles.css). */
     transform: translateY(100%);
+    transition-duration: 0.5s, 0s;
+    transition-delay: 0s, 0.5s;
   }
 
   .sidebarDatasets.expanded {
     transform: translateY(0);
   }
 
-  .datasetsHeader {
-    padding: var(--cioos-space-md) var(--cioos-space-lg);
-  }
-
+  /* The grab area under the handle: the header or the dataset banner, with
+     room above it for the handle. Neither scrolls, so a vertical swipe on them
+     is left to the drag (useSheetDrag). The list under them scrolls to its end
+     and stops there rather than pulling the page to refresh. */
+  .datasetsHeader,
   .datasetsBanner {
-    padding: var(--cioos-space-md) var(--cioos-space-lg);
+    touch-action: none;
   }
 
-  /* Dropped rather than clipped: the dataset title below says it in full. */
-  .datasetsBannerMode {
-    display: none;
+  .sidebarBody {
+    overscroll-behavior: contain;
+  }
+
+  .datasetsHeader,
+  .datasetsBanner {
+    padding: var(--cioos-space-lg) var(--cioos-space-lg) var(--cioos-space-md);
   }
 
   .sidebarFooter {

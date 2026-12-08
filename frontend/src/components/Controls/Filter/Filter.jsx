@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import {
   ChevronCompactDown,
   ChevronCompactUp,
@@ -8,16 +8,13 @@ import {
 } from "react-bootstrap-icons";
 import { useTranslation } from "react-i18next";
 
-import {
-  abbreviateString,
-  useChanged,
-  useOutsideAlerter,
-  useSearchInput,
-} from "../../../utilities";
+import { abbreviateString, useSearchInput } from "../../../utilities";
 
 import { useTips } from "../../../state/tips/TipsProvider.jsx";
 import "./styles.css";
 
+// One row of the Filters panel's list; its page opens beside the list while
+// `openFilter` (the panel's single open page, kept in the URL) names it.
 export default function Filter({
   active,
   badgeTitle,
@@ -26,7 +23,6 @@ export default function Filter({
   disabled,
   disabledTooltip,
   icon,
-  controlled,
   openFilter,
   setOpenFilter,
   filterName,
@@ -37,18 +33,14 @@ export default function Filter({
   resetButton,
   infoButton,
   tipTarget,
+  // Above the scrolling options, so a long list can't scroll it away.
+  controls,
+  // Below them, likewise always in view.
+  legend,
   children,
 }) {
   const { t } = useTranslation();
   const { tipHighlight } = useTips();
-
-  const [filterOpen, setFilterOpen] = useState(controlled ? openFilter : false);
-  const wrapperRef = useRef(null);
-  useOutsideAlerter(wrapperRef, setFilterOpen, false);
-
-  // Own state so an outside click can close a controlled Filter; mirrored
-  // during render, not in an effect, so the two never disagree for a frame.
-  if (useChanged(openFilter) && controlled) setFilterOpen(openFilter);
 
   // Debounced: the search re-filters a list thousands of options long.
   const [searchText, setSearchText, submitSearch] = useSearchInput(
@@ -56,8 +48,18 @@ export default function Filter({
     setSearchTerms,
   );
 
-  const isOpen = filterOpen && (!controlled || Boolean(openFilter));
+  const isOpen = Boolean(openFilter);
   const paneShown = isOpen && !disabled;
+
+  // Picking a searchable row puts the cursor in its search, as the next thing
+  // to do; a page restored from a link leaves focus where the modal put it.
+  const searchRef = useRef(null);
+  const focusSearch = useRef(false);
+  useEffect(() => {
+    if (!paneShown || !focusSearch.current) return;
+    focusSearch.current = false;
+    searchRef.current?.focus();
+  }, [paneShown]);
 
   const filterButton = (
     <button
@@ -69,9 +71,9 @@ export default function Filter({
       // Not `disabled`: that would drop pointer events on the explained row.
       aria-disabled={disabled ? "true" : undefined}
       onClick={() => {
-        if (disabled) return;
-        setFilterOpen(!filterOpen);
-        if (controlled) setOpenFilter(filterName);
+        if (disabled || isOpen) return;
+        focusSearch.current = true;
+        setOpenFilter(filterName);
       }}
     >
       {icon}
@@ -83,18 +85,26 @@ export default function Filter({
   );
 
   return (
-    <div
-      className="filter"
-      ref={wrapperRef}
-      data-testid="filter"
-      data-filter-name={filterName}
-    >
+    <div className="filter" data-testid="filter" data-filter-name={filterName}>
       {filterButton}
       {disabled && (disabledTooltip || tooltip) && (
         <div className="filterCaption">{disabledTooltip || tooltip}</div>
       )}
       {paneShown && (
         <div className="filterOptions" data-testid="filter-options">
+          <div className="filterOptionsHeader">
+            <h3 className="filterOptionsTitle">{t(filterName)}</h3>
+            {/* Only once there is something to clear. */}
+            {resetButton && active && (
+              <button
+                type="button"
+                className="filterOptionsReset"
+                onClick={() => resetButton()}
+              >
+                {t("resetButtonText")}
+              </button>
+            )}
+          </div>
           {tooltip && <div className="filterOptionsCaption">{tooltip}</div>}
           {/* Wrapped so the clear button positions against the field, not the
               pane (whose caption has unpredictable height). */}
@@ -109,7 +119,7 @@ export default function Filter({
               }}
             >
               <input
-                autoFocus
+                ref={searchRef}
                 className="filterSearch"
                 type="text"
                 value={searchText}
@@ -129,16 +139,13 @@ export default function Filter({
               )}
             </form>
           )}
+          {controls && <div className="filterOptionsControls">{controls}</div>}
           <div className="filterOptionsBody">{children}</div>
+          {legend}
           {/* No Select all: an explicit all-list would exclude records with
               no value and options harvested later; empty already means all. */}
-          {(resetButton || infoButton) && (
+          {infoButton && (
             <div className="filterOptionsActions">
-              {resetButton && (
-                <button onClick={() => resetButton()}>
-                  {t("resetButtonText")}
-                </button>
-              )}
               {infoButton && (
                 <a
                   className="filterInfoButton"
@@ -149,7 +156,7 @@ export default function Filter({
                 >
                   Info&nbsp;
                   <BoxArrowUpRight
-                    color="var(--cioos-primary-700)"
+                    color="var(--cioos-primary-800)"
                     size={17.5}
                   />
                 </a>

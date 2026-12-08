@@ -14,7 +14,7 @@ const {
 const DEPTH_VARIABLE_PROBE = JSON.stringify([{ name: "depth" }]);
 // OBIS datasets carry no num_columns, so the estimate uses the width of the
 // CSV the downloader writes for them (download_obis_parquet in
-// downloader/erddap_downloader/download_erddap.py).
+// downloader/cioos_downloader/download_erddap.py).
 const OBIS_DOWNLOAD_COLUMNS = 8;
 
 // Split from getShapeQuery so the SQL can be asserted without Postgres.
@@ -102,7 +102,8 @@ async function buildShapeSql(
   }
 
   // One row per record, not per matched feature: a mission crossing 40 hexes
-  // is 40 `filtered` rows sharing one trajectory_id. profiles_count and the
+  // is 40 `filtered` rows sharing one trajectory_id, and a TimeSeriesProfile
+  // harvested per cast is its station's casts. profiles_count and the
   // estimate still count features.
   const recordsCte = `records AS (
         SELECT   dataset_pk,
@@ -115,7 +116,7 @@ async function buildShapeSql(
                    'eovs',       eovs
                  ) ORDER BY time_min DESC) AS profiles
         FROM     (SELECT   dataset_pk,
-                           coalesce(profile_id, timeseries_id) AS profile_id,
+                           coalesce(timeseries_id, profile_id) AS profile_id,
                            -- Explicit UTC: json_agg would use the session's
                            -- timezone offset.
                            to_char(min(time_min) AT TIME ZONE 'UTC',
@@ -132,7 +133,7 @@ async function buildShapeSql(
                   FROM     filtered
                   LEFT JOIN LATERAL unnest(filtered.feature_eovs) AS eov(name)
                          ON TRUE
-                  GROUP BY dataset_pk, coalesce(profile_id, timeseries_id)) r
+                  GROUP BY dataset_pk, coalesce(timeseries_id, profile_id)) r
         GROUP BY dataset_pk
   ),`;
 
@@ -153,6 +154,12 @@ async function buildShapeSql(
         (SELECT   p.dataset_pk,
                   count(*)::integer AS profiles_count,
                   ST_Extent(p.search_geom) AS filtered_extent
+                  ${
+                    getRecordsList
+                      ? `,min(p.time_min) AS time_min, max(p.time_max) AS time_max,
+                  min(p.depth_min) AS depth_min, max(p.depth_max) AS depth_max`
+                      : ""
+                  }
                   ${
                     doEstimate
                       ? `,SUM(
@@ -204,6 +211,7 @@ async function buildShapeSql(
                   'https://catalogue.cioos.ca/dataset/'
                            || ckan_id AS ckan_url,
                   d.wms_url,
+                  d.archive_url,
                   d.grid_variables,
                   d.grid_dimensions,
                   to_char(d.coverage_time_max AT TIME ZONE 'UTC',
@@ -229,6 +237,18 @@ async function buildShapeSql(
                     ST_Transform(ST_SetSRID(p.filtered_extent::geometry, 3857), 4326), 6
                   )::json AS filtered_bbox_geojson
                   ${doEstimate ? ",p.records_count" : ""}
+                  -- The measured footprint the dataset page leads with. A grid
+                  -- has no features: its infinite/zero sentinels become NULL.
+                  ${
+                    getRecordsList
+                      ? `,to_char(nullif(p.time_min, '-infinity') AT TIME ZONE 'UTC',
+                          'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS time_min,
+                  to_char(nullif(p.time_max, 'infinity') AT TIME ZONE 'UTC',
+                          'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS time_max,
+                  CASE WHEN d.cdm_data_type <> 'Grid' THEN p.depth_min END AS depth_min,
+                  CASE WHEN d.cdm_data_type <> 'Grid' THEN p.depth_max END AS depth_max`
+                      : ""
+                  }
          FROM     per_dataset p
          JOIN     cde.datasets d
          ON       p.dataset_pk = d.pk)

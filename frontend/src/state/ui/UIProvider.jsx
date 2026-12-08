@@ -11,12 +11,13 @@ import isEmpty from "lodash-es/isEmpty";
 
 import { useChanged } from "../../utilities.jsx";
 import { usePersistentState } from "../usePersistentState.js";
+import { MINIMIZED_PARAM } from "../selection/previewParams.js";
 import { useSelection } from "../selection/SelectionProvider.jsx";
-import useMediaQuery from "./useMediaQuery.js";
+import useMediaQuery, { MOBILE_QUERY, SHORT_QUERY } from "./useMediaQuery.js";
 
 const UIContext = createContext();
 
-// Above this the list sits beside the map by default; below it the map leads.
+// Below this a drawn shape does not reveal the list: it would cover the shape.
 const WIDE_SCREEN_QUERY = "(min-width: 1400px)";
 
 export function useUI() {
@@ -26,8 +27,8 @@ export function useUI() {
 // Adjust-during-render rather than an effect so the sidebar and what it is
 // raised for land in the same paint; an effect showed a frame of the closed
 // sidebar, which on a phone read as a dropped tap.
-function useRevealSidebar(value, isPresent, setSidebarOpenState) {
-  if (useChanged(value) && isPresent(value)) setSidebarOpenState(true);
+function useRevealSidebar(value, isPresent, setSidebarOpen) {
+  if (useChanged(value) && isPresent(value)) setSidebarOpen(true);
 }
 
 export default function UIProvider({ children }) {
@@ -35,22 +36,14 @@ export default function UIProvider({ children }) {
     useSelection();
 
   const wideScreen = useMediaQuery(WIDE_SCREEN_QUERY);
-  const [sidebarOpen, setSidebarOpenState] = useState(wideScreen);
-  // Once the user opens or closes the list, the screen-size default stops.
-  const sidebarChosenRef = useRef(false);
-  const setSidebarOpen = useCallback((next) => {
-    sidebarChosenRef.current = true;
-    setSidebarOpenState(next);
-  }, []);
-
-  // Follow the breakpoint until the user chooses, so a resize or rotation gets
-  // the default for its current size.
-  useEffect(() => {
-    if (!sidebarChosenRef.current) setSidebarOpenState(wideScreen);
-  }, [wideScreen]);
+  const isMobile = useMediaQuery(MOBILE_QUERY);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showFiltersModal, setShowFiltersModal] = useState(false);
   const [showDownloadModal, setShowDownloadModal] = useState(false);
-  const [showCoverageModal, setShowCoverageModal] = useState(false);
+  const [showCoverageModal, setShowCoverageModal] = useState(
+    () =>
+      new URL(window.location.href).searchParams.get("timeCoverage") === "1",
+  );
   // Seeded from ?coverageAxis= so a link keeps it.
   const [coverageAxis, setCoverageAxis] = useState(() =>
     new URL(window.location.href).searchParams.get("coverageAxis") ===
@@ -73,6 +66,11 @@ export default function UIProvider({ children }) {
     if (!showIntroModal) setIntroSeen(true);
   }, [showIntroModal, setIntroSeen]);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
+  // The datasets list's density, which the "what's here" card follows. Unset
+  // until the viewer picks one, so it follows the window height.
+  const shortScreen = useMediaQuery(SHORT_QUERY);
+  const [listDensity, setListDensity] = usePersistentState("listDensity", null);
+  const compactList = listDensity ? listDensity === "compact" : shortScreen;
   // Opens on the search page rather than whichever filter was open last.
   const openFilters = useCallback(() => {
     setOpenFilter(undefined);
@@ -88,33 +86,61 @@ export default function UIProvider({ children }) {
     [openFilters],
   );
   if (!showFiltersModal && filterSearchText !== null) setFilterSearchText(null);
+  // Opened from the Datasets button, the list takes focus on its first card
+  // once it has one (DatasetsTable clears this).
+  const [listFocusPending, setListFocusPending] = useState(false);
+  if (!sidebarOpen && listFocusPending) setListFocusPending(false);
+  const openDatasetList = useCallback(() => {
+    setListFocusPending(true);
+    setSidebarOpen(true);
+  }, []);
 
   // Wide screens only: narrower, the list would cover the shape just drawn.
-  // These reveals don't count as the user's choice about the list.
   useRevealSidebar(
     polygon,
     (value) => wideScreen && !isEmpty(value),
-    setSidebarOpenState,
+    setSidebarOpen,
   );
 
   // Keyed on the pk: a results refresh hands the open dataset back as a new
-  // object, which must not reopen a sidebar the user collapsed over it.
-  useRevealSidebar(inspectDataset?.pk, Boolean, setSidebarOpenState);
+  // object, which must not reopen a sidebar the user collapsed over it. A link
+  // to a minimized page skips only the reveals of what it opened on: the page,
+  // then its ?track=, which resolves a render later. A phone lands on the map
+  // with the dataset card, its page one tap away.
+  const [openingMinimized, setOpeningMinimized] = useState(() => {
+    const params = new URL(window.location.href).searchParams;
+    const minimized = params.get(MINIMIZED_PARAM) === "1";
+    return { page: minimized, track: minimized && params.has("track") };
+  });
+  if (useChanged(inspectDataset?.pk) && inspectDataset) {
+    if (openingMinimized.page) {
+      setOpeningMinimized((current) => ({ ...current, page: false }));
+    } else setSidebarOpen(!isMobile);
+  }
 
-  useRevealSidebar(selectedTrajectory, Boolean, setSidebarOpenState);
+  if (useChanged(selectedTrajectory) && selectedTrajectory) {
+    if (openingMinimized.track) {
+      setOpeningMinimized((current) => ({ ...current, track: false }));
+    } else setSidebarOpen(true);
+  }
 
   // Only a growing selection reveals the list (so the basket visibly grows on
   // a phone); unticking must not reopen a list the user put away.
   const previousDownloadCount = useRef(0);
   useEffect(() => {
     const count = isEmpty(pointsToReview) ? 0 : pointsToReview.length;
-    if (count > previousDownloadCount.current) setSidebarOpenState(true);
+    if (count > previousDownloadCount.current) setSidebarOpen(true);
     previousDownloadCount.current = count;
   }, [pointsToReview]);
 
   const value = {
+    compactList,
+    setListDensity,
     sidebarOpen,
     setSidebarOpen,
+    openDatasetList,
+    listFocusPending,
+    setListFocusPending,
     showFiltersModal,
     setShowFiltersModal,
     showDownloadModal,

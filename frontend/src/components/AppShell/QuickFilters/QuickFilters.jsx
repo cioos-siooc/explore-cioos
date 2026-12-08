@@ -7,26 +7,40 @@ import {
   Eye,
   Pentagon,
   Trash,
+  ZoomIn,
 } from "react-bootstrap-icons";
 import { useTranslation } from "react-i18next";
 import classNames from "classnames";
 
-import { polygonIsRectangle } from "../../../utilities.jsx";
+import { AREA_CAMERA, polygonIsRectangle } from "../../../utilities.jsx";
 import { isMarkerTier } from "../../config.js";
 import useDatasetCounts from "../../../state/useDatasetCounts.js";
 import useResetAllFilters from "../../../state/useResetAllFilters.js";
 import { useTips } from "../../../state/tips/TipsProvider.jsx";
 import { useFilters } from "../../../state/filters/FilterProvider.jsx";
-import { useMapState } from "../../../state/map/MapStateProvider.jsx";
+import {
+  useMapState,
+  useMapView,
+} from "../../../state/map/MapStateProvider.jsx";
 import { useSelection } from "../../../state/selection/SelectionProvider.jsx";
+import {
+  Menu,
+  MenuButton,
+  MenuItem,
+  MenuSection,
+  MenuTrigger,
+} from "../../ui/Dropdown.jsx";
 import "./styles.css";
+import { ToggleButton } from "../../ui/Button.jsx";
 
-// No armed-tool state: drawRequest is a *last* request, not a current one (see
-// MapStateProvider), so the Area button reads its lit state off the drawn
-// shape. Captions because a touch screen has no hover to show the title.
+// drawRequest is a *last* request, not a current one (see MapStateProvider),
+// so the lit menu item comes from the drawn shape, or failing one from the tool
+// this menu armed. Captions because a touch screen has no hover to show the
+// title.
 export default function QuickFilters() {
   const { t, i18n } = useTranslation();
-  const { requestDraw, zoom } = useMapState();
+  const { requestDraw, zoomToGeometry } = useMapState();
+  const { zoom } = useMapView();
   const {
     polygon,
     areaPlace,
@@ -44,38 +58,44 @@ export default function QuickFilters() {
     if (zoomedIn) offerTip("inView");
   }, [zoomedIn, offerTip]);
 
-  const areaMenuId = useId();
   const inViewCountId = useId();
   const realtimeCountId = useId();
-  const areaRef = useRef(null);
-  const areaButtonRef = useRef(null);
   const [areaMenuOpen, setAreaMenuOpen] = useState(false);
-
-  // Pointer, not only blur: Safari never focuses a clicked button.
-  useEffect(() => {
-    if (!areaMenuOpen) return;
-    function onPointerDown(e) {
-      if (!areaRef.current?.contains(e.target)) setAreaMenuOpen(false);
-    }
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [areaMenuOpen]);
+  const [armedMode, setArmedMode] = useState(null);
+  // Picking an item closes the menu too; that close mustn't disarm the pick.
+  const picked = useRef(false);
 
   const hasShape = Boolean(polygon);
-  const boxActive = hasShape && polygonIsRectangle(polygon);
-  const polygonActive = hasShape && !boxActive;
+  const boxDrawn = hasShape && polygonIsRectangle(polygon);
+  const polygonDrawn = hasShape && !boxDrawn;
+  const boxActive = boxDrawn || (!hasShape && armedMode === "box");
+  const polygonActive = polygonDrawn || (!hasShape && armedMode === "polygon");
 
   // Not shown before the counts land, so it never flashes a zero.
-  function countPreview(applied, count, id, testId) {
+  function compactCount(applied, count) {
     if (applied || !countsReady) return null;
+    return count.toLocaleString(i18n.language, {
+      notation: "compact",
+      maximumFractionDigits: 1,
+    });
+  }
+
+  // WCAG 2.5.3: the name has to contain the visible count too.
+  function countedLabel(applied, count, caption) {
+    const shown = compactCount(applied, count);
+    return shown ? `${shown} ${caption}` : caption;
+  }
+
+  // The space keeps the count and the caption separate words for axe; a flex
+  // container doesn't render it.
+  function countPreview(applied, count, id, testId) {
+    const shown = compactCount(applied, count);
+    if (!shown) return null;
     return (
       <>
         <span className="quickFilterCount" data-testid={testId}>
-          {count.toLocaleString(i18n.language, {
-            notation: "compact",
-            maximumFractionDigits: 1,
-          })}
-        </span>
+          {shown}
+        </span>{" "}
         <span id={id} className="sr-only">
           {t("quickFilterCountDescription", { count })}
         </span>
@@ -84,9 +104,26 @@ export default function QuickFilters() {
   }
 
   function chooseArea(mode) {
+    picked.current = true;
     requestDraw(mode);
-    setAreaMenuOpen(false);
-    areaButtonRef.current?.focus();
+    setArmedMode(mode === "clear" ? null : mode);
+  }
+
+  // Opening arms the box tool so one click starts drawing; arming wipes the
+  // drawn shape, so not when there is one. A click elsewhere closes the menu
+  // without disarming: it is usually the first corner of the box.
+  function onAreaMenuOpenChange(open, reason) {
+    setAreaMenuOpen(open);
+    const keepArmed = picked.current || reason === "outside";
+    picked.current = false;
+    if (open) {
+      if (hasShape) return;
+      requestDraw("box");
+      setArmedMode("box");
+    } else if (!keepArmed && !hasShape && armedMode) {
+      requestDraw("clear");
+      setArmedMode(null);
+    }
   }
 
   return (
@@ -97,99 +134,117 @@ export default function QuickFilters() {
       data-testid="quick-filters"
     >
       <div
-        ref={areaRef}
         className={classNames("quickFilterArea", { open: areaMenuOpen })}
-        onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget))
-            setAreaMenuOpen(false);
-        }}
-        onKeyDown={(e) => {
-          if (e.key !== "Escape" || !areaMenuOpen) return;
-          setAreaMenuOpen(false);
-          areaButtonRef.current?.focus();
-        }}
+        title={
+          areaPlace
+            ? `${t("spatialFilterFilterName")}: ${areaPlace.name}`
+            : t("quickFilterAreaTitle")
+        }
       >
-        <button
-          ref={areaButtonRef}
-          type="button"
-          className={classNames("quickFilterButton", { applied: hasShape })}
-          data-testid="quick-filter-area"
-          onClick={() => setAreaMenuOpen(!areaMenuOpen)}
-          aria-expanded={areaMenuOpen}
-          aria-controls={areaMenuOpen ? areaMenuId : undefined}
-          title={
-            areaPlace
-              ? `${t("spatialFilterFilterName")}: ${areaPlace.name}`
-              : t("quickFilterAreaTitle")
-          }
-          aria-label={
-            areaPlace
-              ? `${t("spatialFilterFilterName")}: ${areaPlace.name}`
-              : t("spatialFilterFilterName")
-          }
+        {/* Non-modal: the map stays live under it for that first corner. */}
+        <MenuTrigger
+          isOpen={areaMenuOpen}
+          onOpenChange={onAreaMenuOpenChange}
+          nonModal
+          className="quickFilterAreaMenu"
         >
-          {polygonActive ? (
-            <Pentagon size={18} aria-hidden="true" />
-          ) : (
-            <BoundingBox size={18} aria-hidden="true" />
-          )}
+          <MenuButton
+            className={classNames("quickFilterButton", { applied: hasShape })}
+            data-testid="quick-filter-area"
+            aria-label={
+              areaPlace
+                ? `${t("quickFilterCaptionArea")}: ${areaPlace.name}`
+                : t("quickFilterCaptionArea")
+            }
+          >
+            {polygonDrawn ? (
+              <Pentagon size={18} aria-hidden="true" />
+            ) : (
+              <BoundingBox size={18} aria-hidden="true" />
+            )}
+            <span
+              className={classNames("quickFilterCaption", {
+                quickFilterCaptionPlace: areaPlace,
+              })}
+              aria-hidden="true"
+            >
+              {areaPlace ? areaPlace.name : t("quickFilterCaptionArea")}
+            </span>
+          </MenuButton>
+          <Menu data-testid="quick-filter-area-menu" onAction={chooseArea}>
+            <MenuSection
+              selectionMode="single"
+              selectedKeys={
+                boxActive ? ["box"] : polygonActive ? ["polygon"] : []
+              }
+            >
+              <MenuItem
+                id="box"
+                className="quickFilterAreaItem"
+                data-testid="quick-filter-area-box"
+                textValue={t("drawBoundingBoxOption")}
+              >
+                <BoundingBox size={16} aria-hidden="true" />
+                {t("drawBoundingBoxOption")}
+              </MenuItem>
+              <MenuItem
+                id="polygon"
+                className="quickFilterAreaItem"
+                data-testid="quick-filter-area-polygon"
+                textValue={t("drawPolygonOption")}
+              >
+                <Pentagon size={16} aria-hidden="true" />
+                {t("drawPolygonOption")}
+              </MenuItem>
+            </MenuSection>
+            {hasShape && (
+              <MenuSection>
+                <MenuItem
+                  id="clear"
+                  className="quickFilterAreaItem"
+                  data-testid="quick-filter-area-clear"
+                  textValue={t("quickFilterAreaClear")}
+                >
+                  <Trash size={16} aria-hidden="true" />
+                  {t("quickFilterAreaClear")}
+                </MenuItem>
+              </MenuSection>
+            )}
+          </Menu>
+        </MenuTrigger>
+      </div>
+      {hasShape && (
+        <button
+          type="button"
+          className="quickFilterButton"
+          data-testid="quick-filter-zoom-area"
+          onClick={() =>
+            zoomToGeometry(
+              { type: "Polygon", coordinates: [polygon] },
+              AREA_CAMERA,
+            )
+          }
+          title={t("quickFilterZoomAreaTitle")}
+          aria-label={t("quickFilterZoomAreaTitle")}
+        >
+          <ZoomIn size={18} aria-hidden="true" />
           <span className="quickFilterCaption" aria-hidden="true">
-            {t("spatialFilterFilterName")}
+            {t("quickFilterCaptionZoomArea")}
           </span>
         </button>
-        {areaMenuOpen && (
-          <div
-            id={areaMenuId}
-            className="quickFilterAreaMenu"
-            data-testid="quick-filter-area-menu"
-          >
-            <button
-              type="button"
-              className={classNames("quickFilterAreaItem", {
-                selected: boxActive,
-              })}
-              data-testid="quick-filter-area-box"
-              onClick={() => chooseArea("box")}
-              aria-pressed={boxActive}
-            >
-              <BoundingBox size={16} aria-hidden="true" />
-              {t("drawBoundingBoxOption")}
-            </button>
-            <button
-              type="button"
-              className={classNames("quickFilterAreaItem", {
-                selected: polygonActive,
-              })}
-              data-testid="quick-filter-area-polygon"
-              onClick={() => chooseArea("polygon")}
-              aria-pressed={polygonActive}
-            >
-              <Pentagon size={16} aria-hidden="true" />
-              {t("drawPolygonOption")}
-            </button>
-            {hasShape && (
-              <button
-                type="button"
-                className="quickFilterAreaItem"
-                data-testid="quick-filter-area-clear"
-                onClick={() => chooseArea("clear")}
-              >
-                <Trash size={16} aria-hidden="true" />
-                {t("quickFilterAreaClear")}
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-      <button
-        type="button"
+      )}
+      <ToggleButton
         className={classNames("quickFilterButton", { applied: onlyInView })}
         data-testid="quick-filter-in-view"
         data-tip-highlight={tipHighlight("inView")}
-        onClick={() => setOnlyInView(!onlyInView)}
-        aria-pressed={onlyInView}
+        onChange={() => setOnlyInView(!onlyInView)}
+        isSelected={onlyInView}
         title={t("quickFilterInViewTitle")}
-        aria-label={t("datasetsCardOnlyInViewText")}
+        aria-label={countedLabel(
+          onlyInView,
+          inViewCount,
+          t("quickFilterCaptionInView"),
+        )}
         aria-describedby={
           countsReady && !onlyInView ? inViewCountId : undefined
         }
@@ -204,16 +259,19 @@ export default function QuickFilters() {
         <span className="quickFilterCaption" aria-hidden="true">
           {t("quickFilterCaptionInView")}
         </span>
-      </button>
-      <button
-        type="button"
+      </ToggleButton>
+      <ToggleButton
         className={classNames("quickFilterButton", { applied: realtimeOnly })}
         data-testid="quick-filter-realtime"
         data-tip-highlight={tipHighlight("realtime")}
-        onClick={() => setRealtimeOnly(!realtimeOnly)}
-        aria-pressed={realtimeOnly}
+        onChange={() => setRealtimeOnly(!realtimeOnly)}
+        isSelected={realtimeOnly}
         title={t("quickFilterRealtimeTitle")}
-        aria-label={t("realtimeFilterOptionText")}
+        aria-label={countedLabel(
+          realtimeOnly,
+          realtimeCount,
+          t("quickFilterCaptionRealtime"),
+        )}
         aria-describedby={
           countsReady && !realtimeOnly ? realtimeCountId : undefined
         }
@@ -228,7 +286,7 @@ export default function QuickFilters() {
         <span className="quickFilterCaption" aria-hidden="true">
           {t("quickFilterCaptionRealtime")}
         </span>
-      </button>
+      </ToggleButton>
       <button
         type="button"
         className="quickFilterButton quickFilterReset"
@@ -241,7 +299,7 @@ export default function QuickFilters() {
       >
         <ArrowCounterclockwise size={18} aria-hidden="true" />
         <span className="quickFilterCaption" aria-hidden="true">
-          {t("quickFilterCaptionReset")}
+          {t("quickFilterCaptionClear")}
         </span>
       </button>
     </div>

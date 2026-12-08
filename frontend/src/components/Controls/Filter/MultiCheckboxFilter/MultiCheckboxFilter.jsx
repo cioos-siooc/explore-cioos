@@ -7,14 +7,14 @@ import {
   XSquare,
 } from "react-bootstrap-icons";
 import { useTranslation } from "react-i18next";
-import Tooltip from "../../../ui/Tooltip.jsx";
+import Checkbox from "../../../ui/Checkbox.jsx";
 import {
-  capitalizeFirstLetter,
+  filterOptionLabel,
   toggleOptionExcluded,
   toggleOptionIncluded,
   withCategoryState,
 } from "../../../../utilities";
-import platformColors from "../../../platformColors";
+import { platformColor } from "../../../../platformVocab.js";
 import { FilterOption } from "./OptionState.jsx";
 import { useTips } from "../../../../state/tips/TipsProvider.jsx";
 import "./styles.css";
@@ -30,9 +30,13 @@ export default function MultiCheckboxFilter({
   const { t, i18n } = useTranslation();
   const { tipHighlight } = useTips();
 
+  const labelOf = (option) =>
+    filterOptionLabel(option, translatable, t, i18n.language);
+  // Labelled once up front: a comparator would relabel each option log n times.
+  const labels = new Map(optionsSelected.map((o) => [o, labelOf(o)]));
   // Copy first: optionsSelected is caller state and sort mutates in place.
   const optionsSelectedSorted = [...optionsSelected].sort((a, b) =>
-    t(a.title).localeCompare(t(b.title), i18n.language),
+    labels.get(a).localeCompare(labels.get(b), i18n.language),
   );
 
   // An empty selection means "all": short URLs, and newly harvested options
@@ -109,9 +113,7 @@ export default function MultiCheckboxFilter({
             <Square />
           )
         }
-        aria-checked={
-          !allSelected && someSet && !allExcluded ? "mixed" : allSelected
-        }
+        isIndeterminate={!allSelected && someSet && !allExcluded}
         data-testid="filter-option-group"
       >
         <span className="optionName">{label}</span>
@@ -120,66 +122,34 @@ export default function MultiCheckboxFilter({
   }
 
   function renderOption(option, isFirst) {
-    let title;
-    if (translatable) {
-      if (
-        option.titleTranslated &&
-        option.titleTranslated[i18n.languages[0]] &&
-        option.titleTranslated[i18n.languages[1]]
-      ) {
-        title = option.titleTranslated[i18n.language];
-      } else if (t(option.title)) {
-        title = t(option.title);
-      } else {
-        title = option.title;
-      }
-    } else {
-      title = option.title;
-    }
+    const title = labels.get(option);
 
-    let platformColor;
-    if (colored) {
-      platformColor = platformColors.filter(
-        (pc) => pc.platform === option.title,
-      );
-      if (colored && !platformColor.length) {
-        platformColor = "#000000";
-      } else {
-        platformColor = platformColor[0].color;
-      }
-    }
+    const swatchColor = colored && platformColor(option.title);
     const hoverText = option[`hover_${i18n.language}`] || title;
 
     return (
-      <Tooltip
+      <FilterOption
         key={option.pk}
-        placement="bottom"
-        delay={150}
-        content={hoverText}
+        label={title}
+        isSelected={option.isSelected}
+        isExcluded={option.isExcluded}
+        onInclude={() => updateOption(option, toggleOptionIncluded)}
+        onExclude={() => updateOption(option, toggleOptionExcluded)}
+        excludeTipHighlight={tipHighlight(isFirst && "exclude")}
+        tooltip={hoverText}
+        data-testid="filter-option"
+        data-option-pk={option.pk}
+        data-excluded={Boolean(option.isExcluded)}
       >
-        <FilterOption
-          label={capitalizeFirstLetter(title)}
-          isSelected={option.isSelected}
-          isExcluded={option.isExcluded}
-          onInclude={() => updateOption(option, toggleOptionIncluded)}
-          onExclude={() => updateOption(option, toggleOptionExcluded)}
-          excludeTipHighlight={tipHighlight(isFirst && "exclude")}
-          title={hoverText ? "" : t(title)}
-          data-testid="filter-option"
-          data-option-pk={option.pk}
-          data-selected={isChecked(option)}
-          data-excluded={Boolean(option.isExcluded)}
-        >
-          <span className="optionName">{capitalizeFirstLetter(title)}</span>
-          {colored && (
-            <CircleFill
-              className="optionColorCircle"
-              fill={platformColor}
-              size="15"
-            />
-          )}
-        </FilterOption>
-      </Tooltip>
+        <span className="optionName">{title}</span>
+        {colored && (
+          <CircleFill
+            className="optionColorCircle"
+            fill={swatchColor}
+            size="15"
+          />
+        )}
+      </FilterOption>
     );
   }
 
@@ -188,25 +158,17 @@ export default function MultiCheckboxFilter({
       {optionsSelected.length > 0 &&
         optionsSelected.length !== allOptions.length && (
           <>
-            <div
+            <Checkbox
               className="searchResultsButton"
-              role="checkbox"
-              aria-checked={optionsSelected.every(isChecked)}
-              tabIndex={0}
+              isSelected={optionsSelected.every(isChecked)}
               data-testid="filter-select-all-results"
-              onClick={() => selectAllSearchResultsToggle()}
-              onKeyDown={(event) => {
-                if (event.key === " " || event.key === "Enter") {
-                  event.preventDefault();
-                  selectAllSearchResultsToggle();
-                }
-              }}
+              onChange={() => selectAllSearchResultsToggle()}
             >
               {optionsSelected.every(isChecked) ? <CheckSquare /> : <Square />}
               {t("multiCheckboxFilterSelectSearchResults")}{" "}
               {`(${optionsSelected.length})`}
-              <hr />
-            </div>
+            </Checkbox>
+            <hr />
           </>
         )}
       {optionsSelected.length === 0 ? (

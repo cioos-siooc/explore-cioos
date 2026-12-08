@@ -137,6 +137,41 @@ test("route() is a middleware factory that resolves the backend per request", as
   );
 });
 
+test("route() builds apicache's middleware once, not per request", async (t) => {
+  const real = apicache.middleware;
+  let built = 0;
+  t.mock.method(apicache, "middleware", (...args) => {
+    built += 1;
+    return real.apply(apicache, args);
+  });
+  const cache = createCache({ redis: fakeRedis() });
+
+  const app = express();
+  app.get("/t", cache.route("10 minutes"), (_req, res) => res.json({}));
+  const server = app.listen(0);
+  try {
+    for (let i = 0; i < 3; i += 1) {
+      await new Promise((resolve, reject) => {
+        http
+          .get({ port: server.address().port, path: `/t?i=${i}` }, (r) => {
+            r.resume();
+            r.on("end", resolve);
+          })
+          .on("error", reject);
+      });
+    }
+  } finally {
+    server.close();
+    apicache.getIndex().all.forEach((key) => apicache.clear(key));
+  }
+
+  assert.equal(
+    built,
+    1,
+    "each build is kept by apicache forever and re-synced on every later build",
+  );
+});
+
 // End to end through real apicache: whether an entry actually lands, which
 // routePipeline's own unit test cannot see.
 // A bare apicache.clear() leaves each entry's expiry timer armed and the
@@ -320,4 +355,41 @@ test("the store is queued synchronously, so EXPIRE cannot beat the key", async (
     client.hashes.has("k"),
     "hSet must be issued before hset() returns, not on a later tick",
   );
+});
+
+test("a cache hit answers the requesting origin, not the one that filled it", async () => {
+  clearAll();
+  const cors = require("cors");
+  const app = express();
+  app.use(cors({ origin: true, credentials: true }));
+  app.get("/t", apicache.middleware("24 hours"), (req, res) =>
+    res.json({ tile: "payload" }),
+  );
+  const server = app.listen(0);
+  const allowedOriginFor = (origin) =>
+    new Promise((resolve, reject) => {
+      http
+        .get(
+          { port: server.address().port, path: "/t", headers: { origin } },
+          (r) => {
+            r.resume();
+            r.on("end", () =>
+              resolve(r.headers["access-control-allow-origin"]),
+            );
+          },
+        )
+        .on("error", reject);
+    });
+  try {
+    assert.equal(await allowedOriginFor("http://a.test"), "http://a.test");
+    assert.equal(apicache.getIndex().all.length, 1, "the hit below is real");
+    assert.equal(
+      await allowedOriginFor("http://b.test"),
+      "http://b.test",
+      "a replayed origin makes the browser block the response",
+    );
+  } finally {
+    server.close();
+    clearAll();
+  }
 });

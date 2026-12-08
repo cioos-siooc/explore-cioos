@@ -15,7 +15,8 @@
     "label_fr": "SmartAtlantic"
   },
   {
-    "url": "https://cioosatlantic.ca/erddap",
+    "url": "https://erddap.cioosatlantic.ca/erddap",
+    "formerUrls": ["https://cioosatlantic.ca/erddap"],
     "label_en": "CIOOS Atlantic",
     "label_fr": "SIOOC Atlantique"
   },
@@ -23,11 +24,6 @@
     "url": "https://erddap.ogsl.ca/erddap",
     "label_en": "SLGO",
     "label_fr": "OGSL"
-  },
-  {
-    "url": "http://dap.onc.uvic.ca/erddap",
-    "label_en": "ONC",
-    "label_fr": "ONC"
   },
   {
     "url": "https://dap.oceannetworks.ca",
@@ -58,5 +54,15 @@
     "url": "https://cnodc-cndoc.azure.cloud-nuage.dfo-mpo.gc.ca/erddap",
     "label_en": "DFO MEDS",
     "label_fr": "MPO SDMM"
+  },
+  {
+    "url": "https://salishsea.eos.ubc.ca/erddap",
+    "label_en": "SalishSeaCast (UBC)",
+    "label_fr": "SalishSeaCast (UBC)"
+  },
+  {
+    "url": "https://erddap.oceantrack.org/erddap",
+    "label_en": "Ocean Tracking Network",
+    "label_fr": "Réseau de suivi des océans"
   }
 ]

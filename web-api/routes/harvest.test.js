@@ -1,12 +1,17 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
+const axiosStub = require("../test/axiosStub");
+
+const axios = axiosStub.install();
+
 const { createTestApp } = require("../test/testApp");
 
 const { agent, db, resetCache } = createTestApp();
 
 test.beforeEach(() => {
   db.reset();
+  axios.reset();
   resetCache();
 });
 
@@ -27,6 +32,37 @@ test("GET /harvest/servers returns the per-server summary rows", async () => {
   assert.equal(res.status, 200);
   assert.equal(res.body.length, 1);
   assert.equal(res.body[0].erddap_url, "https://erddap.example.com/erddap");
+});
+
+test("GET /harvest/servers breaks each server's last-run failures down by reason", async () => {
+  db.queueRaw([]);
+
+  await agent.get("/harvest/servers");
+
+  assert.match(db.queries[0], /AS reasons/);
+  assert.match(db.queries[0], /x\.run_id = s\.last_run_id/);
+  assert.match(db.queries[0], /g\.status <> 'success'/);
+});
+
+test("GET /harvest/freshness returns the stalest catalogue source's last good run", async () => {
+  db.queueRaw([{ oldest_last_harvest: "2026-10-20T04:00:00Z" }]);
+
+  const res = await agent.get("/harvest/freshness");
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { oldestLastHarvest: "2026-10-20T04:00:00Z" });
+  assert.match(db.queries[0], /MIN\(last_ok\)/);
+  assert.match(db.queries[0], /r\.status = 'ok'/);
+  assert.match(db.queries[0], /IN \(SELECT erddap_url FROM cde\.datasets\)/);
+});
+
+test("GET /harvest/freshness answers null before any harvest", async () => {
+  db.queueRaw([]);
+
+  const res = await agent.get("/harvest/freshness");
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { oldestLastHarvest: null });
 });
 
 test("GET /harvest/servers/:slug resolves the slug and returns its datasets", async () => {
@@ -188,23 +224,6 @@ test("GET /harvest/runs/recent is not captured by /runs/:runId", async () => {
   assert.deepEqual(res.body, []);
 });
 
-test("GET /harvest/reasons returns the catalogue-wide failure breakdown", async () => {
-  db.queueRaw([{ reason_code: "HTTP_ERROR", n: 4 }]);
-  const res = await agent.get("/harvest/reasons");
-  assert.equal(res.status, 200);
-  assert.deepEqual(res.body, [{ reason_code: "HTTP_ERROR", n: 4 }]);
-});
-
-test("GET /harvest/reasons/:slug scopes the breakdown to one server", async () => {
-  db.queueRaw([{ erddap_url: "https://erddap.example.com/erddap" }]); // resolveErddapUrl
-  db.queueRaw([{ reason_code: "HTTP_ERROR", n: 2 }]);
-
-  const res = await agent.get("/harvest/reasons/erddap-example-com-erddap");
-
-  assert.equal(res.status, 200);
-  assert.deepEqual(res.body, [{ reason_code: "HTTP_ERROR", n: 2 }]);
-});
-
 test("GET /harvest/warnings/:slug returns the per-code breakdown for one server", async () => {
   db.queueRaw([{ erddap_url: "https://erddap.example.com/erddap" }]); // resolveErddapUrl
   const row = {
@@ -225,4 +244,240 @@ test("GET /harvest/warnings/:slug returns the per-code breakdown for one server"
   );
   assert.match(db.queries[1], /status = 'success'/);
   assert.match(db.queries[1], /jsonb_array_elements\(ls\.warnings\)/);
+});
+
+const ckanPage = (count, results) => ({ data: { result: { count, results } } });
+const ATL = "https://erddap.atlantic.example/erddap";
+const PAC = "https://erddap.pacific.example/erddap";
+
+test("GET /harvest/ckan-coverage splits linked records by the catalogue's harvest source", async () => {
+  db.queueRaw([
+    { ckan_id: "a1", erddap: true, obis: false, erddap_urls: [ATL] },
+    { ckan_id: "a2", erddap: true, obis: true, erddap_urls: [ATL] },
+    { ckan_id: "p1", erddap: false, obis: true, erddap_urls: [] },
+  ]);
+  db.queueRaw([]);
+  axios.queueResponse(
+    ckanPage(5, [
+      { id: "a1", harvest_source_title: "CIOOS Atlantic" },
+      { id: "a2", harvest_source_title: "CIOOS Atlantic" },
+      { id: "a3", harvest_source_title: "CIOOS Atlantic" },
+      { id: "p1", harvest_source_title: "CIOOS Pacific" },
+      { id: "x1", harvest_source_title: "DataStream" },
+    ]),
+  );
+
+  const res = await agent.get("/harvest/ckan-coverage");
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, {
+    n_ckan_records: 5,
+    n_linked: 3,
+    n_erddap: 2,
+    n_obis: 2,
+    erddap_servers: [{ erddap_url: ATL, n_records: 2 }],
+    n_linked_stale: 0,
+    sources: [
+      {
+        source: "CIOOS Atlantic",
+        n_records: 3,
+        n_linked: 2,
+        n_erddap: 2,
+        n_obis: 1,
+        erddap_servers: [{ erddap_url: ATL, n_records: 2 }],
+      },
+      {
+        source: "CIOOS Pacific",
+        n_records: 1,
+        n_linked: 1,
+        n_erddap: 0,
+        n_obis: 1,
+        erddap_servers: [],
+      },
+      {
+        source: "DataStream",
+        n_records: 1,
+        n_linked: 0,
+        n_erddap: 0,
+        n_obis: 0,
+        erddap_servers: [],
+      },
+    ],
+    harvested: [],
+  });
+  assert.match(
+    axios.calls[0].url,
+    /catalogue\.cioos\.ca\/api\/3\/action\/package_search$/,
+  );
+  assert.equal(axios.calls[0].config.params.fl, "id,harvest_source_title");
+});
+
+test("GET /harvest/ckan-coverage names the ERDDAP servers each source's records point to", async () => {
+  db.queueRaw([
+    { ckan_id: "p1", erddap: true, obis: false, erddap_urls: [PAC] },
+    { ckan_id: "p2", erddap: true, obis: true, erddap_urls: [PAC, ATL] },
+    { ckan_id: "p3", erddap: true, obis: false, erddap_urls: [PAC] },
+    { ckan_id: "p4", erddap: false, obis: true, erddap_urls: [] },
+  ]);
+  db.queueRaw([]);
+  axios.queueResponse(
+    ckanPage(
+      4,
+      ["p1", "p2", "p3", "p4"].map((id) => ({
+        id,
+        harvest_source_title: "CIOOS Pacific",
+      })),
+    ),
+  );
+
+  const res = await agent.get("/harvest/ckan-coverage");
+
+  assert.deepEqual(res.body.sources[0].erddap_servers, [
+    { erddap_url: PAC, n_records: 3 },
+    { erddap_url: ATL, n_records: 1 },
+  ]);
+  assert.match(
+    db.queries[0],
+    /array_agg\(DISTINCT erddap_url\)\s+FILTER \(WHERE source_type IS DISTINCT FROM 'obis'/,
+  );
+});
+
+test("GET /harvest/ckan-coverage pages through the whole catalogue", async () => {
+  db.queueRaw([]);
+  db.queueRaw([]);
+  const page = (from, n) =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `r${from + i}`,
+      harvest_source_title: "CIOOS Pacific",
+    }));
+  axios.queueResponse(ckanPage(1500, page(0, 1000)));
+  axios.queueResponse(ckanPage(1500, page(1000, 500)));
+
+  const res = await agent.get("/harvest/ckan-coverage");
+
+  assert.equal(res.body.n_ckan_records, 1500);
+  assert.deepEqual(
+    axios.calls.map((c) => c.config.params.start),
+    [0, 1000],
+  );
+});
+
+test("GET /harvest/ckan-coverage keeps links to records the catalogue dropped out of the ratio", async () => {
+  db.queueRaw([
+    { ckan_id: "a1", erddap: true, obis: false },
+    { ckan_id: "gone", erddap: true, obis: false },
+  ]);
+  db.queueRaw([]);
+  axios.queueResponse(ckanPage(1, [{ id: "a1" }]));
+
+  const res = await agent.get("/harvest/ckan-coverage");
+
+  assert.equal(res.body.n_linked, 1);
+  assert.equal(res.body.n_linked_stale, 1);
+  assert.deepEqual(res.body.sources, [
+    {
+      source: null,
+      n_records: 1,
+      n_linked: 1,
+      n_erddap: 1,
+      n_obis: 0,
+      erddap_servers: [],
+    },
+  ]);
+});
+
+test("GET /harvest/ckan-coverage counts each CKAN record once, ERDDAP rows by not-OBIS", async () => {
+  db.queueRaw([]);
+  db.queueRaw([]);
+  axios.queueResponse(ckanPage(0, []));
+
+  await agent.get("/harvest/ckan-coverage");
+
+  assert.match(db.queries[0], /GROUP BY ckan_id/);
+  assert.match(db.queries[0], /source_type IS DISTINCT FROM 'obis'/);
+  assert.match(db.queries[0], /WHERE ckan_id IS NOT NULL/);
+});
+
+test("GET /harvest/ckan-coverage keeps the linked counts when CKAN fails mid-listing", async () => {
+  db.queueRaw([
+    { ckan_id: "a1", erddap: true, obis: false },
+    { ckan_id: "p1", erddap: false, obis: true },
+  ]);
+  db.queueRaw([]);
+  axios.queueResponse(
+    ckanPage(
+      2000,
+      Array.from({ length: 1000 }, (_, i) => ({ id: `r${i}` })),
+    ),
+  );
+  axios.queueError(new Error("connect ECONNREFUSED"));
+
+  const res = await agent.get("/harvest/ckan-coverage");
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, {
+    n_ckan_records: null,
+    n_linked: 2,
+    n_erddap: 1,
+    n_obis: 1,
+    erddap_servers: [],
+    n_linked_stale: null,
+    sources: null,
+    harvested: [],
+  });
+});
+
+test("GET /harvest/ckan-coverage counts harvested datasets matched to CKAN per source", async () => {
+  db.queueRaw([]);
+  db.queueRaw([
+    {
+      erddap_url: "https://erddap.example.com/erddap",
+      n_datasets: 40,
+      n_matched: 30,
+    },
+    { erddap_url: "https://obis.org", n_datasets: 10, n_matched: 2 },
+  ]);
+  axios.queueError(new Error("connect ECONNREFUSED"));
+
+  const res = await agent.get("/harvest/ckan-coverage");
+
+  assert.equal(res.body.sources, null);
+  assert.deepEqual(res.body.harvested, [
+    {
+      erddap_url: "https://erddap.example.com/erddap",
+      n_datasets: 40,
+      n_matched: 30,
+    },
+    { erddap_url: "https://obis.org", n_datasets: 10, n_matched: 2 },
+  ]);
+  assert.match(db.queries[1], /COUNT\(ckan_id\)/);
+  assert.match(db.queries[1], /GROUP BY erddap_url/);
+});
+
+test("GET /harvest/ckan-coverage serves a complete reply from the cache", async () => {
+  db.queueRaw([]);
+  db.queueRaw([]);
+  axios.queueResponse(ckanPage(1, [{ id: "a1" }]));
+
+  await agent.get("/harvest/ckan-coverage");
+  const res = await agent.get("/harvest/ckan-coverage");
+
+  assert.equal(res.body.n_ckan_records, 1);
+  assert.equal(db.queries.length, 2);
+  assert.equal(axios.calls.length, 1);
+});
+
+test("GET /harvest/ckan-coverage does not cache a reply built during a CKAN outage", async () => {
+  db.queueRaw([]);
+  db.queueRaw([]);
+  axios.queueError(new Error("connect ECONNREFUSED"));
+  db.queueRaw([]);
+  db.queueRaw([]);
+  axios.queueResponse(ckanPage(1, [{ id: "a1" }]));
+
+  const outage = await agent.get("/harvest/ckan-coverage");
+  const recovered = await agent.get("/harvest/ckan-coverage");
+
+  assert.equal(outage.body.n_ckan_records, null);
+  assert.equal(recovered.body.n_ckan_records, 1);
 });

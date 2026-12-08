@@ -1,44 +1,106 @@
 /* The box stays put while the results under it scroll. */
 .filterSearchPage {
   position: absolute;
-  inset: 12px 12px 12px 296px;
+  inset: 12px 12px 0 296px;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+
+  /* The filter pages' padding (.filterOptions), so every page lines up. */
+  padding: 4px 8px 0;
 }
 
+.filtersPanel .filterSearchPage > .filterOptionsTitle {
+  margin-bottom: 12px;
+}
+
+/* Dressed as the filter pages' search box (.filterSearch). */
 .filterSearchField {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 12px;
-  padding: 0 14px;
+  gap: 8px;
+  padding: 0 10px;
   border: 1px solid var(--cioos-hairline);
-  border-radius: var(--cioos-radius-md);
+  border-radius: var(--cioos-radius-sm);
   color: var(--cioos-ink-60);
 }
 
 .filterSearchField:focus-within {
-  border-color: var(--cioos-primary-700);
+  border-color: var(--cioos-primary);
   box-shadow: var(--cioos-focus);
 }
 
 .filterSearchInput {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 12px 0;
+  padding: 6px 0;
   border: none;
   outline: none;
   background: transparent;
   font: inherit;
-  font-size: var(--cioos-font-size-lg);
   color: var(--cioos-ink);
 }
 
-.filterSearchLoading {
-  display: inline-flex;
-  flex: 0 0 auto;
+/* Its native counterpart is hidden: one clear control, ours. */
+.filterSearchInput::-webkit-search-cancel-button {
+  display: none;
+}
+
+@media (max-width: 700px), (max-height: 500px) {
+  .filterSearchField {
+    min-height: 44px;
+  }
+
+  /* iOS Safari zooms into typed fields under 16px. */
+  .filterSearchInput {
+    font-size: 16px;
+  }
+}
+
+/* An indeterminate line along the box's bottom edge while places, the slow
+   part of the search, are still on their way. */
+.filterSearchField.busy {
+  position: relative;
+  overflow: hidden;
+}
+
+.filterSearchField.busy::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 30%;
+  height: 2px;
+  background-color: var(--cioos-primary);
+  animation: filterSearchBusy 1.2s ease-in-out infinite;
+}
+
+@keyframes filterSearchBusy {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(340%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .filterSearchField.busy::after {
+    width: 100%;
+    animation: none;
+  }
+}
+
+.filterSearchPendingText {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  font-size: var(--cioos-font-size-sm);
+  color: var(--cioos-ink-60);
 }
 
 .filterSearchClear {
@@ -48,15 +110,16 @@
   border: none;
   border-radius: var(--cioos-radius-sm);
   background: transparent;
-  color: var(--cioos-ink-60);
+  color: var(--cioos-ink-40);
   cursor: pointer;
 }
 
-.filterSearchClear:hover {
+.filterSearchClear[data-hovered] {
+  background-color: var(--cioos-surface-2);
   color: var(--cioos-ink);
 }
 
-.filterSearchClear:focus-visible {
+.filterSearchClear[data-focus-visible] {
   outline: none;
   box-shadow: var(--cioos-focus);
 }
@@ -85,6 +148,29 @@
   padding: 4px 0 8px;
 }
 
+/* As the filter pages: results scroll across the whole column. */
+@media (min-width: 701px) and (min-height: 501px) {
+  .filterSearchPage {
+    right: 0;
+    left: 280px;
+    padding-right: 0;
+    padding-left: 0;
+  }
+
+  .filterSearchPage > :not(.filterSearchResults) {
+    margin-right: 20px;
+    margin-left: 20px;
+  }
+
+  .filterSearchPage > .filterSearchResults,
+  .filterSearchPage > .filterSearchKeys {
+    margin-right: 0;
+    margin-left: 0;
+    padding-right: 20px;
+    padding-left: 20px;
+  }
+}
+
 .filterSearchGroupLabel {
   display: flex;
   align-items: center;
@@ -110,15 +196,15 @@
   letter-spacing: normal;
   text-transform: none;
   font-weight: 600;
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
   cursor: pointer;
 }
 
-.filterSearchGroupOpen:hover {
+.filterSearchGroupOpen[data-hovered] {
   text-decoration: underline;
 }
 
-.filterSearchGroupOpen:focus-visible {
+.filterSearchGroupOpen[data-focus-visible] {
   outline: none;
   box-shadow: var(--cioos-focus);
 }
@@ -133,6 +219,11 @@
   font-size: var(--cioos-font-size-sm);
   color: var(--cioos-ink);
   cursor: pointer;
+}
+
+/* Applied rows would otherwise merge into one block. */
+.filterSearchOption + .filterSearchOption {
+  margin-top: 4px;
 }
 
 .filterSearchOption[data-state="include"] {
@@ -152,27 +243,28 @@
 }
 
 /* An outline, not a fill, so it stays visible over an applied row's colour. */
-.filterSearchOption.active {
+.filterSearchOption:is([data-focused], [data-hovered]) {
   background-color: var(--cioos-surface-2);
-  box-shadow: inset 0 0 0 1px var(--cioos-primary-700);
-}
-
-.filterSearchPage.excluding .filterSearchOption.active {
-  background-color: var(--cioos-error-bg);
-  box-shadow: inset 0 0 0 1px var(--cioos-error-700);
+  box-shadow: inset 0 0 0 3px var(--cioos-primary-800);
 }
 
 .filterSearchPage.excluding
-  .filterSearchOption.active
+  .filterSearchOption:is([data-focused], [data-hovered]) {
+  background-color: var(--cioos-error-bg);
+  box-shadow: inset 0 0 0 3px var(--cioos-error-700);
+}
+
+.filterSearchPage.excluding
+  .filterSearchOption:is([data-focused], [data-hovered])
   .filterSearchOptionAction {
   background-color: var(--cioos-error-700);
 }
 
-.filterSearchOption.active[data-state="include"] {
+.filterSearchOption:is([data-focused], [data-hovered])[data-state="include"] {
   background-color: var(--cioos-teal-light);
 }
 
-.filterSearchOption.active[data-state="exclude"] {
+.filterSearchOption:is([data-focused], [data-hovered])[data-state="exclude"] {
   background-color: var(--cioos-error-bg);
 }
 
@@ -183,7 +275,7 @@
 }
 
 .filterSearchOption[data-state="include"] .filterSearchOptionState {
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
 }
 
 .filterSearchOption[data-state="exclude"] .filterSearchOptionState {
@@ -225,7 +317,7 @@
   margin-right: 6px;
   padding: 1px 6px;
   border-radius: var(--cioos-radius-pill);
-  background-color: var(--cioos-primary-700);
+  background-color: var(--cioos-primary-800);
   font-size: var(--cioos-font-size-2xs);
   font-weight: 600;
   text-transform: uppercase;
@@ -243,7 +335,7 @@
   flex: 0 0 auto;
   padding: 2px 8px;
   border-radius: var(--cioos-radius-pill);
-  background-color: var(--cioos-primary-700);
+  background-color: var(--cioos-primary-800);
   font-size: var(--cioos-font-size-xs);
   font-weight: 600;
   color: var(--cioos-on-primary);
@@ -254,7 +346,8 @@
   content: "↵ " / "";
 }
 
-.filterSearchOption.active .filterSearchOptionAction {
+.filterSearchOption:is([data-focused], [data-hovered])
+  .filterSearchOptionAction {
   visibility: visible;
 }
 
@@ -274,7 +367,7 @@
   cursor: pointer;
 }
 
-.filterSearchOptionSecondary:hover {
+.filterSearchOptionSecondary[data-hovered] {
   border-color: var(--cioos-primary);
   background-color: var(--cioos-teal-light);
 }
@@ -293,25 +386,22 @@
   color: var(--cioos-ink-80);
 }
 
-.filterSearchHelp p {
-  margin: 0;
+.filterSearchHelpCaption {
+  margin: 0 0 12px;
+  color: var(--cioos-ink);
+  font-size: var(--cioos-font-size-base);
+  line-height: 1.45;
 }
 
 .filterSearchHelpRows {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 8px 16px;
-  margin: 12px 0;
+  margin: 0;
 }
 
 .filterSearchHelpRow {
   display: contents;
-}
-
-.filterSearchHelpRow dt {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 
 .filterSearchHelpName {
@@ -322,18 +412,9 @@
   color: var(--cioos-ink);
 }
 
-/* Held to the label's width so it wraps rather than widening the shared column. */
-.filterSearchHelpNote {
-  width: 0;
-  min-width: 100%;
-  padding-left: 20px;
-  font-size: var(--cioos-font-size-xs);
-  color: var(--cioos-ink-60);
-}
-
 .filterSearchHelpName svg {
   flex: 0 0 auto;
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
 }
 
 .filterSearchHelpRow dd {
@@ -355,36 +436,10 @@
   cursor: pointer;
 }
 
-.filterSearchHelpExample:hover,
-.filterSearchHelpExample:focus-visible {
-  border-color: var(--cioos-primary-700);
+.filterSearchHelpExample[data-hovered],
+.filterSearchHelpExample[data-focus-visible] {
+  border-color: var(--cioos-primary-800);
   background-color: var(--cioos-teal-light);
-}
-
-.filterSearchHelpBrowse {
-  padding-top: 12px;
-  border-top: 1px solid var(--cioos-hairline);
-  color: var(--cioos-ink-60);
-}
-
-.filterSearchHelpSections {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 4px 16px;
-  margin: 8px 0 0;
-}
-
-.filterSearchHelpSection {
-  display: contents;
-}
-
-.filterSearchHelpSection dt {
-  font-weight: 600;
-  color: var(--cioos-ink);
-}
-
-.filterSearchHelpSection dd {
-  margin: 0;
 }
 
 .filterSearchKeys {
@@ -393,7 +448,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 5px;
-  padding-top: 8px;
+  padding: 10px 0 12px;
   border-top: 1px solid var(--cioos-hairline);
   font-size: var(--cioos-font-size-xs);
   color: var(--cioos-ink-60);

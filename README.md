@@ -64,6 +64,13 @@ The SPA calls `/api` relative to its own host, so changing the URL never needs a
 frontend rebuild. `DB_HOST` and `REDIS_HOST` are pinned to the compose service
 names; setting them in `.env` does nothing.
 
+`NOTICES` puts per-deployment messages (such as a beta notice) in a toast and
+in the About window: a JSON array of `{"id", "en", "fr"?, "starts"?, "expires"?,
+"tone"?, "background"?, "icon"?, "css"?, "everyVisit"?}` with markdown text, example
+in `.env.sample`. The frontend container writes it to `/notices.json` at start,
+so changing it needs a restart, not a rebuild. Closing a toast is remembered
+per `id` (or, with `"everyVisit": true`, only until the next page load); it shows from `starts` and is hidden from `expires` (both optional).
+
 ## Harvesting
 
 Harvests are Prefect flows run **in-process** by the `prefect_worker` container
@@ -75,7 +82,8 @@ When harvests run is set in `.env` (all optional):
 
 - `HARVESTER_CRON` / `VERNACULARS_CRON` — recurring schedules; unset means none
   (vernaculars also run after every OBIS harvest).
-- `RUN_ON_DEPLOY=true` — one full harvest on every (re)deploy.
+- `RUN_ON_DEPLOY=true` — one full harvest on deploy when the database is empty
+  (`always`: on every deploy).
 - `INCREMENTAL_MODE=true` — full runs only update changed datasets. Single-source
   runs are always incremental so they can't truncate other sources.
 
@@ -94,20 +102,24 @@ More in the [harvester README](harvester/README.md) and the
 
 ### Harvest configuration
 
-`harvest_config.yaml` is never baked into the image. The worker reads it at
-startup and again at the start of every flow run, from the first of:
+The worker image bakes every committed `harvest_config.*.yaml` under its own
+name in `/app/harvester/`. The worker reads its config at startup and again at
+the start of every flow run, from the first of:
 
 1. `HARVEST_CONFIG_B64` — the whole YAML, base64 on one line
-   (`base64 < harvest_config.yaml | tr -d '\n'`). Use this under Coolify.
-2. `HARVEST_CONFIG_FILE` — path to a mounted file
-   (`/app/harvester/harvest_config.yaml` in the compose files).
-3. A file mounted at `/app/harvester/harvest_config.yaml`.
+   (`base64 < harvest_config.yaml | tr -d '\n'`). Overrides everything; use it
+   only for an instance that must harvest an uncommitted list.
+2. `HARVEST_CONFIG_FILE` — a baked file, e.g.
+   `/app/harvester/harvest_config.sample.yaml`, or a mounted one. Defaults to
+   `/app/harvester/harvest_config.production.yaml`; the override sample points
+   it at its mounted `/app/harvester/harvest_config.yaml`.
 
-With none of these — or a value that fails to decode — the worker refuses to
-start rather than harvest the wrong thing.
+A `HARVEST_CONFIG_B64` that fails to decode stops the worker rather than
+falling back to another config.
 
 | What changed                                                                | What's needed                                                                                |
 | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| A committed `harvest_config.*.yaml` (selected, no B64 override)             | Merge it; the next image build ships it (Coolify rebuilds on push)                           |
 | Values in the mounted file (`cache`, `incremental`, `dataset_ids`, …)       | Nothing — the next run re-reads it                                                           |
 | `erddap_urls`, or `obis_discovery.enabled`                                  | `docker compose restart prefect_worker` (re-registers per-source deployments)                |
 | Which OBIS datasets exist                                                   | Nothing — discovery re-queries the OBIS API every run                                        |
@@ -119,7 +131,8 @@ start rather than harvest the wrong thing.
   idempotent).
 - Another host: the Prefect API and DB must be reachable, and the `cde-harvester`
   image available there. Remote workers only poll (`REGISTER_DEPLOYMENTS=false`)
-  and need the same harvest config as the primary stack:
+  and need the same harvest config as the primary stack (the baked one, unless the
+  primary overrides it):
 
   ```sh
   PREFECT_API_URL=https://<prefect-host>/api DB_HOST_EXTERNAL=<db-host> \
@@ -209,7 +222,7 @@ an image to pick up code changes. Install locally
 (`uv sync && npm ci && npm --prefix frontend ci && npm --prefix web-api ci`) only
 for lint/format hooks and local frontend dev.
 
-Python uses uv, pinned to 3.10 (`.python-version`). `uv lock --check` must pass in
+Python uses uv, pinned to 3.14 (`.python-version`). `uv lock --check` must pass in
 `.`, `harvester`, `downloader` and `download_scheduler` — the Dockerfiles build
 with `uv sync --locked`, so a stale lock is a broken image.
 
@@ -242,47 +255,48 @@ npm --prefix frontend run test:a11y                    # axe, ratcheting baselin
 
 ### CI/CD
 
-The [Deploy workflow](.github/workflows/deploy.yml) runs when a GitHub release
-is published (or is dispatched by hand with an existing tag). Its `release` job
-verifies the tag and deploys nothing; then exactly one deploy job runs. The tag
-name picks the target and any other name is rejected:
+The [Deploy workflow](.github/workflows/deploy.yml) runs on every push to
+`main`, when a GitHub release is published, or when dispatched by hand with an
+existing tag. Its `release` job verifies the trigger and deploys nothing; then
+exactly one deploy job runs. A tag other than these is rejected:
 
-| Tag | Release type | Target | Commit must be on |
+| Trigger | Release type | Target | Commit must be on |
 |---|---|---|---|
-| `beta*` | prerelease | beta | `development*` or `master` |
-| `vX.Y.Z-rc.N` | prerelease | staging | `master` |
-| `vX.Y.Z` | full release | production | `master`, with a successful staging deployment of the same commit |
+| push to `main` | — | staging | `main` |
+| `vX.Y.Z` tag | full release | production | `main`, with a successful staging deployment of the same commit |
 
-Before any deploy, `release` also requires a non-draft release and the
-release-triggered Integration Tests (including visual regression) to pass.
-Production's extra gate reads GitHub's deployment records: tag `vX.Y.Z` on the
-same commit as the `vX.Y.Z-rc.N` that deployed successfully. A beta deploy never
-satisfies it.
+A push to `main` runs Integration Tests, Web API Tests and Frontend Tests inside
+the Deploy run; staging deploys only if all three pass. Visual regression runs
+on PRs to `main` and pushes to `main`. A release must be a full release, not a
+draft or prerelease; prereleases deploy nothing. A release doesn't re-run the
+tests: production's gate reads GitHub's deployment records, and the `vX.Y.Z`
+commit must have been deployed to staging successfully by its push to `main`.
 
 ```bash
-gh release create beta3 --target <branch-or-sha> --prerelease          # beta
-gh release create v1.2.0-rc.1 --target master --prerelease             # staging
-gh release create v1.2.0 --target master                               # production
+git push origin main                                                    # staging
+gh release create v1.2.0 --target main                                 # production
 ```
 
-Beta and staging are one stack on one Juno host (`explore.dev.cioos.ca`) and
-deploy one at a time; production is another host. All run over WireGuard through
-the shared `cioos-deploy-docker-compose` action, pinned to the tag's commit. To
-roll back or redeploy, dispatch Deploy with an existing published release tag;
-the target follows from the tag.
+Staging runs on one Juno host, served at `beta.explore.cioos.ca` for now (its
+`NOTICES` shows a staging banner); production is another host. Both run over
+WireGuard through the shared `cioos-deploy-docker-compose` action, pinned to
+the deployed commit. To
+roll back or redeploy, dispatch Deploy with an existing published release tag
+(the target follows from the tag), or re-run a push's Deploy run for staging.
 
 `.env.production` in this repo **is** the production configuration: `op://`
 references name 1Password items, everything else ships as written. Change
 production settings there, not on the box.
 
-`.env.staging` is the beta/staging template. Create its referenced
+`.env.staging` is the staging template. Create its referenced
 `explore-cioos-staging` 1Password item with the listed fields.
-`docker-compose.staging.yaml` suffixes the Postgres and harvester volumes
-(`harvest_data`, `harvester_cache`, `obis_cache`) with the tag: a new tag starts
-empty (schema + `RUN_ON_DEPLOY` harvest), redeploying the same tag keeps its
-data. Superseded volumes are not removed; list them with
-`docker volume ls -f name=explore-cioos-staging_` and `docker volume rm` the old
-tags'. The host has 2 CPU / 8 GB, so `HARVESTER_MEM_LIMIT` is 3g.
+Deploys always keep the stack's volumes (`explore-cioos-staging_postgres18-data`,
+`_harvest_data`, `_harvester_cache`, `_obis_cache`); nothing resets them
+automatically. For a schema change, run **Rebuild Database**, or on the host
+`docker compose -p explore-cioos-staging down`, `docker volume rm` those
+volumes and redeploy: `RUN_ON_DEPLOY` then initialises the schema and
+harvests into the empty database. The host has 2 CPU / 8 GB, so
+`HARVESTER_MEM_LIMIT` is 3g.
 
 ### Coolify (latest)
 
@@ -294,15 +308,17 @@ already carries Coolify's magic variables (`SERVICE_FQDN_NGINX_4000`,
 `docker-compose.override.yaml`.
 
 Paste `.env.coolify.sample` into the resource's environment ("Developer view"):
-`DB_PASSWORD` is required; `HARVEST_CONFIG_B64`, `ENVIRONMENT`, `SENTRY_DSN`,
+`DB_PASSWORD` is required; `HARVEST_CONFIG_FILE`, `HARVEST_CONFIG_B64`, `ENVIRONMENT`, `SENTRY_DSN`,
 `HARVESTER_CRON`, `INCREMENTAL_MODE` and `RUN_ON_DEPLOY` are optional. **Don't set
 `APP_URL` or `API_URL`** — Coolify's `SERVICE_URL_NGINX` provides the public URL.
 
-Relative bind mounts don't work under Coolify, so provide the harvest config
-either as `HARVEST_CONFIG_B64` (then **redeploy** — a restart keeps the old
-environment; check it with `echo "$HARVEST_CONFIG_B64" | base64 -d`) or as a
-Coolify **Persistent Storage file mount** at `/app/harvester/harvest_config.yaml`
-if you want it editable in the UI.
+Leave `HARVEST_CONFIG_B64` unset to harvest the committed
+`harvest_config.production.yaml`, which each deploy rebuilds into the image; set
+`HARVEST_CONFIG_FILE=/app/harvester/harvest_config.sample.yaml` (or another baked
+file) to pick a different committed config. Set `HARVEST_CONFIG_B64` only for an
+uncommitted list. It then overrides everything until you remove it, and a change
+to it needs a **redeploy** (a restart keeps the old environment; check it with
+`echo "$HARVEST_CONFIG_B64" | base64 -d`).
 
 ### Frontend PR previews (Coolify)
 
@@ -344,8 +360,8 @@ build full copies of the stack.
 ### Self-hosted production
 
 `docker-compose.production.yaml` is an **overlay** on `docker-compose.yaml`,
-holding only what production adds: host ports (nginx, Prefect, Postgres), the host-editable `harvest_config.yaml`
-bind mount, a capped redis config, and an overridable `DB_HOST_EXTERNAL`.
+holding only what production adds: host ports (nginx, Prefect, Postgres), a
+capped redis config, and an overridable `DB_HOST_EXTERNAL`.
 Everything else is inherited.
 
 1. Create `.env` — CI does this for you. By hand, start from `.env.production`
@@ -358,14 +374,14 @@ Everything else is inherited.
    ```
 
    `COMPOSE_FILE` makes every `docker compose` command on the box use the pair.
-   Production also sets `DB_PORT=5433`, `CORS_ORIGINS`, `ENABLE_API_DOCS=false`,
+   Production also sets `NGINX_PORT=8099`, `DB_PORT=5434`, `CORS_ORIGINS`, `ENABLE_API_DOCS=false`,
    Gmail credentials and Sentry. For an external harvester over the VPN, set
    `DB_HOST_EXTERNAL` and `DB_BIND_ADDRESS` to the VPN address; otherwise the DB
    port stays bound to `127.0.0.1`.
 
-2. Copy `harvest_config.sample.yaml` to `harvest_config.yaml` and edit it (see
-   [Harvest configuration](#harvest-configuration)).
-3. Start: `sudo docker compose up -d --build`.
+2. Start: `sudo docker compose up -d --build`. The worker harvests the baked
+   `harvest_config.production.yaml` (see
+   [Harvest configuration](#harvest-configuration) to pick another).
 
 ### Monitoring
 

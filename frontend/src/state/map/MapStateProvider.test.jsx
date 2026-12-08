@@ -4,7 +4,7 @@ import { act, screen, waitFor } from "@testing-library/react";
 
 import { renderWithProviders } from "../../test/renderWithProviders.jsx";
 import { installMockFetch } from "../../test/mockFetch.js";
-import { useMapState } from "./MapStateProvider.jsx";
+import { useMapState, useMapView } from "./MapStateProvider.jsx";
 import { useSelection } from "../selection/SelectionProvider.jsx";
 import legendFixture from "../../../e2e/fixtures/api/legend.json";
 import griddapCoverageFixture from "../../../e2e/fixtures/api/griddapCoverage.json";
@@ -12,10 +12,9 @@ import griddapCoverageFixture from "../../../e2e/fixtures/api/griddapCoverage.js
 let latest;
 
 function Probe() {
-  latest = useMapState();
+  latest = { ...useMapState(), ...useMapView() };
   // SelectionProvider's initial /pointQuery can settle after legendLoading
-  // clears and reset mapDatasetPKs to undefined, clobbering what this suite
-  // sets, so wait for both loads.
+  // clears, so wait for both loads.
   const { initialPointsQueryComplete } = useSelection();
   const ready = !latest.legendLoading && initialPointsQueryComplete;
   return <span data-testid="state">{ready ? "ready" : "loading"}</span>;
@@ -38,6 +37,46 @@ describe("MapStateProvider", () => {
     expect(latest.rangeLevels).toEqual(legendFixture.recordsCount);
   });
 
+  it("reads the NONNA depth at a clicked point", async () => {
+    await renderReady();
+    act(() => latest.readDepthAt({ lng: -63.55, lat: 44.62 }));
+    expect(latest.depthReading).toEqual({
+      lngLat: [-63.55, 44.62],
+      pending: true,
+    });
+    await waitFor(() =>
+      expect(latest.depthReading).toEqual({
+        lngLat: [-63.55, 44.62],
+        depth: 26.4,
+        resolution: 10,
+        source: "nonna",
+      }),
+    );
+    const depthCall = fetch.mock.calls
+      .map(([url]) => String(url))
+      .find((url) => url.includes("/depth?"));
+    expect(depthCall).toMatch(/lon=-63\.55000&lat=44\.62000$/);
+
+    act(() => latest.readDepthAt(null));
+    expect(latest.depthReading).toBeUndefined();
+  });
+
+  it("turns the depth tool off with its reading, and with the depth layer", async () => {
+    await renderReady();
+    expect(latest.depthToolActive).toBe(false);
+    act(() => latest.setDepthToolActive(true));
+    expect(latest.depthToolActive).toBe(true);
+    act(() => latest.readDepthAt({ lng: -63.55, lat: 44.62 }));
+
+    act(() => latest.setDepthToolActive(false));
+    expect(latest.depthToolActive).toBe(false);
+    expect(latest.depthReading).toBeUndefined();
+
+    act(() => latest.setDepthToolActive(true));
+    act(() => latest.setBathymetryVisible(false));
+    expect(latest.depthToolActive).toBe(false);
+  });
+
   it("picks the zoom0/zoom1/zoom2 tier by the current zoom", async () => {
     await renderReady({ url: "/?zoom=3" });
     expect(latest.currentRangeLevel).toEqual(legendFixture.recordsCount.zoom0);
@@ -57,9 +96,14 @@ describe("MapStateProvider", () => {
     );
   });
 
-  it("seeds the camera from ?lat&lon&zoom, defaulting anything absent", async () => {
+  it("seeds the camera from ?lat&lon&zoom", async () => {
     await renderReady({ url: "/?lat=48.5&lon=-125&zoom=8" });
     expect(latest.mapView).toEqual({ lat: 48.5, lon: -125, zoom: 8 });
+  });
+
+  it("leaves the centre to the map's default-bounds fit without a full camera", async () => {
+    await renderReady({ url: "/?zoom=8" });
+    expect(latest.mapView).toEqual({ zoom: 0 });
   });
 
   it("defaults bathymetry/observations/projection switches to on/on/mercator", async () => {
@@ -74,6 +118,20 @@ describe("MapStateProvider", () => {
     expect(latest.bathymetryVisible).toBe(false);
     expect(latest.dataLayersVisible).toBe(false);
     expect(latest.projection).toBe("globe");
+  });
+
+  it("defaults the depth colours to the colour-safe palette, and keeps the choice", async () => {
+    await renderReady();
+    expect(latest.bathymetryPalette).toBe("deep");
+    act(() => latest.setBathymetryPalette("chs"));
+    expect(latest.bathymetryPalette).toBe("chs");
+    expect(window.localStorage.getItem("cde.bathymetryPalette")).toBe('"chs"');
+  });
+
+  it("falls back to the default depth colours for a palette that no longer exists", async () => {
+    window.localStorage.setItem("cde.bathymetryPalette", '"emodnet"');
+    await renderReady();
+    expect(latest.bathymetryPalette).toBe("deep");
   });
 
   it("defaults tracksMode on", async () => {
@@ -143,11 +201,9 @@ describe("MapStateProvider", () => {
     expect(Object.values(latest.dataLayers).every(Boolean)).toBe(true);
   });
 
-  it("fetches /griddapCoverage only once the layer is switched on", async () => {
+  it("fetches /griddapCoverage with the layer off, for map clicks to list", async () => {
     await renderReady();
-    expect(latest.griddapCoverage).toBeUndefined();
-
-    act(() => latest.setGriddapCoverageVisible(true));
+    expect(latest.griddapCoverageVisible).toBe(false);
     await waitFor(() =>
       expect(latest.griddapCoverage).toEqual(griddapCoverageFixture),
     );
@@ -165,17 +221,5 @@ describe("MapStateProvider", () => {
     await renderReady();
     act(() => latest.requestDraw("box"));
     expect(latest.drawRequest.mode).toBe("box");
-  });
-
-  it("narrows mapQueryString's datasetPKs to mapDatasetPKs, when set", async () => {
-    await renderReady();
-    const withoutHidden = latest.mapQueryString;
-    act(() => latest.setMapDatasetPKs([1, 2]));
-    await waitFor(() => {
-      expect(new URLSearchParams(latest.mapQueryString).get("datasetPKs")).toBe(
-        "1,2",
-      );
-    });
-    expect(latest.mapQueryString).not.toBe(withoutHidden);
   });
 });

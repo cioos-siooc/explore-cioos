@@ -1,12 +1,12 @@
 import * as React from "react";
 import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { BrowserRouter } from "react-router-dom";
+import { BrowserRouter } from "react-router";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 
 import AppProviders from "../state/AppProviders.jsx";
-import translationEN from "../locales/en/translation.json";
+import { resources } from "../locales/resources.js";
 
 // The real English bundle, not a stub, so a missing key shows up as the raw
 // key in a failing assertion.
@@ -16,7 +16,7 @@ function createI18n() {
     lng: "en",
     fallbackLng: "en",
     supportedLngs: ["en", "fr"],
-    resources: { en: { translation: translationEN } },
+    resources: { en: resources.en },
     interpolation: { escapeValue: false },
     react: { useSuspense: false },
   });
@@ -44,7 +44,7 @@ export function renderWithProviders(
       providers === "app" ? <AppProviders>{children}</AppProviders> : children;
     return (
       <I18nextProvider i18n={i18n}>
-        <BrowserRouter>{content}</BrowserRouter>
+        <BrowserRouter useTransitions={false}>{content}</BrowserRouter>
       </I18nextProvider>
     );
   }

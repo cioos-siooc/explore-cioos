@@ -1,27 +1,43 @@
-import React, { useState, useMemo, Suspense, lazy } from "react";
+import * as React from "react";
+import { useState, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Check2, Clipboard } from "react-bootstrap-icons";
+import {
+  Check2,
+  Gear,
+  GraphUp,
+  Link45deg,
+  Table as TableIcon,
+} from "react-bootstrap-icons";
 
 import Modal from "../../ui/Modal.jsx";
-import Skeleton, { SkeletonGroup } from "../../ui/Skeleton.jsx";
+import SegmentedToggle from "../../ui/SegmentedToggle.jsx";
 import useElementSize from "../../ui/useElementSize.js";
+import useMediaQuery, {
+  MOBILE_QUERY,
+  PREVIEW_COMPACT_QUERY,
+} from "../../../state/ui/useMediaQuery.js";
 
-import DatasetPreviewTable from "../DatasetPreviewTable/DatasetPreviewTable.jsx";
+import PreviewBody from "./PreviewBody.jsx";
+import PreviewPlotProvider from "./PreviewPlotProvider.jsx";
+import PreviewWindowPager from "./PreviewWindowPager.jsx";
 import usePreviewPlotParams from "./usePreviewPlotParams.js";
+import usePreviewProfiles from "./usePreviewProfiles.js";
+import { previewSampleFor, previewWindowFor } from "./previewSample.js";
+import { PANE_DEFAULT_PX } from "./previewPaneLayout.js";
+import { DEFAULT_ROW_LIMIT } from "../../../state/selection/previewParams.js";
 import "./styles.css";
 
-// Lazy so the ~1 MB Plotly chunk stays separate and downloads alongside /preview.
-const DatasetPreviewPlot = lazy(
-  () => import("../DatasetPreviewPlot/DatasetPreviewPlot.jsx"),
-);
-
 const NO_CUSTOM_LABELS = {};
+const TITLE_ID = "datasetPreviewTitle";
 // Never equal to a linkKey (which is a query string, and may be ""), so the
 // button starts un-copied and returns there the moment the URL moves on.
 const NO_LINK_COPIED = Symbol("no link copied");
 
 export default function DatasetPreview({
   datasetPreview,
+  previewError,
+  previewQuery,
+  retryPreview,
   inspectDataset,
   inspectRecordID,
   // {start, end} UTC days when one period of the record is shown (a
@@ -32,51 +48,94 @@ export default function DatasetPreview({
   recordLoading,
   setRecordLoading,
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
-  const data = useMemo(() => {
+  const rows = useMemo(() => {
     const columnNames = datasetPreview?.table?.columnNames || [];
-    const rows = datasetPreview?.table?.rows || [];
-    return rows.map((row) =>
-      columnNames.reduce(
-        (merged, key, index) => ({ ...merged, [key]: row[index] }),
-        {},
-      ),
+    const table = datasetPreview?.table?.rows || [];
+    return table.map((row) =>
+      Object.fromEntries(columnNames.map((key, index) => [key, row[index]])),
     );
   }, [datasetPreview]);
 
   // Plot state lives in the query string so a link reproduces the plot and Back
-  // closes it.
-  const {
-    variables,
-    variablesByName,
-    plan,
-    selectedVis,
-    setSelectedVis,
-    sharedAxis,
-    setSharedAxis,
-    panels,
-    setPanels,
-    togglePanel,
-    variableColors,
-    setVariableColor,
-    plotType,
-    setPlotType,
-    uirevision,
-    linkKey,
-  } = usePreviewPlotParams(inspectDataset, datasetPreview?.table, data);
+  // closes it. Only the six the header and the body need are read here; the rest
+  // goes to the plot through the provider below.
+  const mobile = useMediaQuery(MOBILE_QUERY);
+  // Where the plot keeps its settings in a dialog rather than a pane beside it.
+  const settingsInDialog = useMediaQuery(PREVIEW_COMPACT_QUERY);
+  // Fetched separately from the rows and independent of them: a record whose
+  // list fails simply gets no slider.
+  const profiles = usePreviewProfiles(
+    inspectDataset?.dataset_id,
+    inspectRecordID,
+  );
+  const plotParams = usePreviewPlotParams(
+    inspectDataset,
+    datasetPreview?.table,
+    rows,
+  );
+  const { selectedVis, setSelectedVis, linkKey, step, before, rowLimit } =
+    plotParams;
 
-  // Lifted out of the plot to survive the Table/Plot flip, but deliberately not
-  // in the URL: free text makes the query string unreadable.
+  const drawsOneProfile = Boolean(step);
+  // Said beside the title, so the table and the plot both say it.
+  const sample = useMemo(
+    () =>
+      previewSampleFor({
+        sample: datasetPreview?.sample,
+        rows,
+        profiles,
+        drawsOneProfile,
+      }),
+    [datasetPreview, rows, profiles, drawsOneProfile],
+  );
+  // Shared by the pager above the plot or table and the row count in the
+  // parameters pane.
+  const previewWindow = useMemo(
+    () =>
+      previewWindowFor({
+        sample: datasetPreview?.sample,
+        rows,
+        drawsOneProfile,
+        hasPeriod: Boolean(inspectRecordPeriod),
+        before,
+        rowLimitChanged: rowLimit !== DEFAULT_ROW_LIMIT,
+      }),
+    [
+      datasetPreview,
+      rows,
+      drawsOneProfile,
+      inspectRecordPeriod,
+      before,
+      rowLimit,
+    ],
+  );
+  const formatCount = (count) => count.toLocaleString(i18n.language);
+
+  // Deliberately not in the URL: free text makes the query string unreadable,
+  // and a rename is a private annotation rather than a view.
   const [customLabels, setCustomLabels] = useState(NO_CUSTOM_LABELS);
 
   // The copied key rather than a boolean, so any URL change makes it stale
   // without an effect to re-sync it.
   const [copiedLinkKey, setCopiedLinkKey] = useState(NO_LINK_COPIED);
   const linkCopied = copiedLinkKey === linkKey;
+  const copyLinkText = t(
+    linkCopied ? "copiedPreviewLinkTitle" : "copyPreviewLinkTitle",
+  );
 
-  // The modal's one scroll container: its height is set by the modal, not the
-  // plot, so it is safe to feed into the plot's height.
+  // A viewing preference like the disclosure triangle in the plot, not a view of
+  // the data — so not in the URL, and not reset per record.
+  const [paneWidth, setPaneWidth] = useState(PANE_DEFAULT_PX);
+  // Two states, not one: the pane beside the plot on larger screens starts
+  // shown, the dialog smaller ones open it in starts closed.
+  const [paneCollapsed, setPaneCollapsed] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // The Table view's scroll container and the ceiling on the plot's height:
+  // sized by the modal, not the plot, so it is safe to feed into the plot's
+  // height.
   const [scrollRef, scrollSize] = useElementSize();
 
   // Reset during render, not in an effect, so a new record never paints with
@@ -87,6 +146,41 @@ export default function DatasetPreview({
     setCustomLabels(NO_CUSTOM_LABELS);
   }
 
+  // Memoised: a fresh value would re-render every consumer, the plot included,
+  // on each render of this modal.
+  const plotValue = useMemo(
+    () => ({
+      ...plotParams,
+      inspectDataset,
+      inspectRecordID,
+      profiles,
+      drawnProfileCount: sample?.profileCount ?? null,
+      previewWindow,
+      customLabels,
+      setCustomLabels,
+      paneWidth,
+      setPaneWidth,
+      paneCollapsed,
+      setPaneCollapsed,
+      settingsOpen,
+      setSettingsOpen,
+      availableHeight: scrollSize.height,
+    }),
+    [
+      plotParams,
+      inspectDataset,
+      inspectRecordID,
+      profiles,
+      sample,
+      previewWindow,
+      customLabels,
+      paneWidth,
+      paneCollapsed,
+      settingsOpen,
+      scrollSize.height,
+    ],
+  );
+
   const onModalClose = () => {
     // One call clears ?preview= and every plot param: react-router drops one of
     // two writes made in the same tick (see previewParams.js).
@@ -95,12 +189,10 @@ export default function DatasetPreview({
     setRecordLoading(false);
   };
   const dataIsReady = !recordLoading && datasetPreview?.table?.rows;
-
-  const plotSkeleton = (
-    <SkeletonGroup className="datasetPreviewPlotLoading">
-      <Skeleton radius="var(--cioos-radius)" />
-    </SkeletonGroup>
-  );
+  // A desktop plot names the record itself (its title, or the heading above a
+  // profile), so the header keeps it only for a screen reader there. A phone
+  // hides that heading for room, and a table has none.
+  const recordNamedBelow = dataIsReady && selectedVis === "plot" && !mobile;
 
   return (
     <Modal
@@ -109,125 +201,156 @@ export default function DatasetPreview({
       size="xl"
       onHide={onModalClose}
       centered
+      aria-labelledby={TITLE_ID}
     >
-      {inspectDataset && inspectRecordID && (
-        <>
+      {inspectDataset && inspectRecordID !== undefined && (
+        <PreviewPlotProvider value={plotValue}>
           <Modal.Header closeButton className="tableAndPlotGridContainer">
-            {dataIsReady && (
-              <>
-                <button
-                  className={`toggleButton ${
-                    selectedVis === "table" && "selected"
-                  }`}
-                  onClick={() => setSelectedVis("table")}
-                >
-                  {t("datasetPreviewTableText")}
-                </button>
-                <button
-                  className={`toggleButton ${
-                    selectedVis === "plot" && "selected"
-                  }`}
-                  onClick={() => setSelectedVis("plot")}
-                >
-                  {t("datasetPreviewPlotText")}
-                </button>
-              </>
+            {dataIsReady && !mobile && (
+              <SegmentedToggle
+                className="previewViewToggle"
+                options={[
+                  {
+                    value: "plot",
+                    icon: GraphUp,
+                    label: t("datasetPreviewPlotText"),
+                  },
+                  {
+                    value: "table",
+                    icon: TableIcon,
+                    label: t("datasetPreviewTableText"),
+                  },
+                ]}
+                value={selectedVis}
+                onChange={setSelectedVis}
+              />
             )}
 
-            <h4 className="datasetTitle">
-              {inspectDataset.title}: <i>{inspectRecordID}</i>
+            <h2 className="datasetTitle" id={TITLE_ID}>
+              <span
+                className="datasetPreviewDatasetTitle"
+                title={inspectDataset.title}
+              >
+                {inspectDataset.title}
+                {inspectRecordID &&
+                  (recordNamedBelow ? <span className="sr-only">:</span> : ":")}
+              </span>{" "}
+              {inspectRecordID && (
+                <i
+                  className={
+                    recordNamedBelow
+                      ? "datasetPreviewRecord sr-only"
+                      : "datasetPreviewRecord"
+                  }
+                >
+                  {inspectRecordID}
+                </i>
+              )}
               {inspectRecordPeriod && (
                 <span className="datasetPreviewPeriod">
                   {t("datasetPreviewPeriodText", inspectRecordPeriod)}
                 </span>
               )}
-            </h4>
+              {dataIsReady && sample && (
+                <span
+                  className="datasetPreviewSample"
+                  title={t("datasetPreviewSampleHelp", {
+                    rows: formatCount(sample.rowCount),
+                  })}
+                >
+                  {t(
+                    sample.profileCount === null
+                      ? "datasetPreviewSampleRows"
+                      : "datasetPreviewSampleProfiles",
+                    {
+                      rows: formatCount(sample.rowCount),
+                      totalRows: formatCount(sample.totalRowCount),
+                      profiles: formatCount(sample.profileCount ?? 0),
+                      totalProfiles: formatCount(sample.totalProfileCount ?? 0),
+                    },
+                  )}
+                </span>
+              )}
+            </h2>
 
-            {dataIsReady && (
+            {dataIsReady && !mobile && (
               // The URL mirrors the whole app state, so it is the share link.
+              // A phone shares the page from its browser's own menu.
               <button
                 type="button"
                 className="copyLinkButton"
+                aria-label={copyLinkText}
+                title={copyLinkText}
                 onClick={() => {
                   navigator.clipboard.writeText(window.location.href);
                   setCopiedLinkKey(linkKey);
                 }}
               >
                 {linkCopied ? (
-                  <Check2 size={16} aria-hidden="true" />
+                  <Check2 size={18} aria-hidden="true" />
                 ) : (
-                  <Clipboard size={16} aria-hidden="true" />
-                )}
-                {t(
-                  linkCopied
-                    ? "copiedPreviewLinkTitle"
-                    : "copyPreviewLinkTitle",
+                  <Link45deg size={18} aria-hidden="true" />
                 )}
               </button>
             )}
           </Modal.Header>
           <Modal.Body>
             <div className="tableAndPlotGridItem tableAndPlot" ref={scrollRef}>
-              {recordLoading ? (
-                selectedVis === "table" ? (
-                  <SkeletonGroup className="datasetPreviewTableSkeleton">
-                    {Array.from({ length: 36 }, (_, i) => (
-                      <Skeleton key={i} height={i < 4 ? "1.2em" : undefined} />
-                    ))}
-                  </SkeletonGroup>
-                ) : (
-                  plotSkeleton
-                )
-              ) : (
-                <>
-                  {datasetPreview?.table?.rows ? (
-                    <>
-                      {selectedVis === "table" ? (
-                        <DatasetPreviewTable
-                          datasetPreview={datasetPreview}
-                          data={data}
-                        />
-                      ) : plan ? (
-                        // The fallback reserves height: otherwise Plotly measures
-                        // a collapsed box at zero.
-                        <Suspense fallback={plotSkeleton}>
-                          <DatasetPreviewPlot
-                            inspectRecordID={inspectRecordID}
-                            data={data}
-                            variables={variables}
-                            variablesByName={variablesByName}
-                            plan={plan}
-                            sharedAxis={sharedAxis}
-                            setSharedAxis={setSharedAxis}
-                            panels={panels}
-                            togglePanel={togglePanel}
-                            setPanels={setPanels}
-                            variableColors={variableColors}
-                            setVariableColor={setVariableColor}
-                            plotType={plotType}
-                            setPlotType={setPlotType}
-                            customLabels={customLabels}
-                            setCustomLabels={setCustomLabels}
-                            uirevision={uirevision}
-                            availableHeight={scrollSize.height}
-                          />
-                        </Suspense>
-                      ) : (
-                        // Only via ?vis=plot on a type with no layout (Grid), or
-                        // a dataset whose columns are all coordinates and ids.
-                        <p>{t("datasetPreviewPlotNotPlottable")}</p>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <p>{t("datasetPreviewNoData")}</p>
-                    </>
-                  )}
-                </>
-              )}
+              <PreviewBody
+                recordLoading={recordLoading}
+                datasetPreview={datasetPreview}
+                rows={rows}
+                previewError={previewError}
+                previewQuery={previewQuery}
+                retryPreview={retryPreview}
+              />
             </div>
           </Modal.Body>
-        </>
+          {dataIsReady && mobile && (
+            // In thumb reach and out of the title's way: the record's paging
+            // on the left, how it is shown on the right.
+            <div className="previewBottomBar">
+              <PreviewWindowPager />
+              <div className="previewBottomBarViews">
+                <button
+                  type="button"
+                  className="previewBarButton"
+                  onClick={() =>
+                    setSelectedVis(selectedVis === "plot" ? "table" : "plot")
+                  }
+                >
+                  {selectedVis === "plot" ? (
+                    <TableIcon size={18} aria-hidden="true" />
+                  ) : (
+                    <GraphUp size={18} aria-hidden="true" />
+                  )}
+                  <span className="previewBarLabel">
+                    {t(
+                      selectedVis === "plot"
+                        ? "datasetPreviewTableText"
+                        : "datasetPreviewPlotText",
+                    )}
+                  </span>
+                </button>
+                {settingsInDialog && selectedVis === "plot" && (
+                  <button
+                    type="button"
+                    className="previewBarButton"
+                    aria-haspopup="dialog"
+                    aria-expanded={settingsOpen}
+                    aria-label={t("datasetPreviewPlotSettings")}
+                    onClick={() => setSettingsOpen(true)}
+                  >
+                    <Gear size={18} aria-hidden="true" />
+                    <span className="previewBarLabel" aria-hidden="true">
+                      {t("datasetPreviewPlotSettingsShort")}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </PreviewPlotProvider>
       )}
     </Modal>
   );

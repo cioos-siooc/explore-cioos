@@ -1,9 +1,10 @@
 import * as React from "react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowCounterclockwise,
   BoundingBox,
   BroadcastPin,
+  ChevronDown,
   ChevronRight,
   GeoAlt,
   Pentagon,
@@ -15,11 +16,24 @@ import { useTranslation } from "react-i18next";
 import classNames from "classnames";
 
 import { server } from "../../../config.js";
-import { useDebounce } from "../../../utilities.jsx";
+import { parseArea, useDebounce } from "../../../utilities.jsx";
+import {
+  Autocomplete,
+  Header,
+  Input,
+  ListBox,
+  ListBoxItem,
+  ListBoxSection,
+  SearchField,
+} from "../../ui/Autocomplete.jsx";
+import Button, { ToggleButton } from "../../ui/Button.jsx";
+import MatchHighlight from "../../ui/MatchHighlight.jsx";
 import Spinner from "../../ui/Spinner.jsx";
 import fetchJson from "../../../state/fetchJson.js";
 import reportError from "../../../state/reportError.js";
 import {
+  closestOption,
+  exactNameFirst,
   matchFilterOptions,
   parseFilterQuery,
   parsePartialRangeQuery,
@@ -32,8 +46,11 @@ import {
 } from "../../../state/useRegionSearch.js";
 import useFilterModel from "../../../state/useFilterModel.js";
 import useResetAllFilters from "../../../state/useResetAllFilters.js";
-import { useFilters } from "../../../state/filters/FilterProvider.jsx";
-import { useSelection } from "../../../state/selection/SelectionProvider.jsx";
+import {
+  SEARCH_ALL,
+  SEARCH_TITLES,
+  useFilters,
+} from "../../../state/filters/FilterProvider.jsx";
 import { useUI } from "../../../state/ui/UIProvider.jsx";
 import {
   ExcludedLabel,
@@ -43,6 +60,7 @@ import "./styles.css";
 
 const SCIENTIFIC_NAME_MIN_LENGTH = 3;
 const MATCHES_PER_GROUP = 8;
+const SHOWN_PER_GROUP = 4;
 
 // Kept with the term they answer so a stale reply is simply not shown, rather
 // than cleared by an effect.
@@ -136,13 +154,19 @@ function GroupIcon({ groupKey, size = 14 }) {
   return Icon ? <Icon size={size} aria-hidden="true" /> : iconForKey(groupKey);
 }
 
+// Lists, menus, their triggers and popup dialogs (the date picker) take
+// typed letters and digits as typeahead.
 const isTypingTarget = (el) =>
   el instanceof Element &&
   (el.isContentEditable ||
-    el.closest("input, textarea, select, [contenteditable]") !== null);
+    el.closest(
+      "input, textarea, select, [contenteditable], [role=listbox], [role=menu], [role=dialog], [aria-haspopup]",
+    ) !== null);
 
 // Also opens on typing a letter or digit while no field has focus and no
-// dialog is up. Not symbols, which the map takes for zoom (+, -, =).
+// dialog is up. Not symbols, which the map takes for zoom (+, -, =). The
+// composed path sees through shadow roots (Sentry's feedback form), which
+// retarget e.target to their host.
 export function useFilterSearchShortcut(open) {
   useEffect(() => {
     function onKeyDown(e) {
@@ -158,29 +182,28 @@ export function useFilterSearchShortcut(open) {
         e.ctrlKey ||
         e.altKey ||
         !/^[\p{L}\p{N}]$/u.test(e.key) ||
-        isTypingTarget(e.target) ||
+        isTypingTarget(e.composedPath()[0]) ||
         document.body.classList.contains("cioos-modal-open")
       )
         return;
       e.preventDefault();
       open(e.key);
     }
-    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown); // eslint-disable-line no-restricted-syntax -- a page-wide shortcut, not part of any control
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [open]);
 }
 
 const HELP_ROWS = [
-  { group: "text", help: "Filters", note: true },
-  { group: "text", help: "Titles", note: true },
+  { group: "text", help: "Filters" },
+  { group: "text", help: "Titles" },
   { group: "time", help: "Time" },
   { group: "depth", help: "Depth" },
   { group: "quick", help: "Toggles" },
   { group: "area", help: "Area" },
+  { group: "region", help: "Places" },
   { group: "exclude", help: "Exclude" },
 ];
-
-const BROWSE_SECTIONS = ["What", "From", "WhenWhere", "Biodiversity"];
 
 function FilterSearchHelp({ showSpecies, onExample }) {
   const { t } = useTranslation();
@@ -192,7 +215,7 @@ function FilterSearchHelp({ showSpecies, onExample }) {
   };
   return (
     <div className="filterSearchHelp" data-testid="filter-search-help">
-      <p className="filterSearchHelpTitle">{t("filterSearchHelpTitle")}</p>
+      <p className="filterSearchHelpCaption">{t("filterSearchCaption")}</p>
       <dl className="filterSearchHelpRows">
         {HELP_ROWS.map((row) => (
           <div key={row.help} className="filterSearchHelpRow">
@@ -201,57 +224,42 @@ function FilterSearchHelp({ showSpecies, onExample }) {
                 <GroupIcon groupKey={row.group} />
                 {t(`filterSearchHelp${row.help}`)}
               </span>
-              {row.note && (
-                <span className="filterSearchHelpNote">
-                  {t(`filterSearchHelp${row.help}Note`)}
-                </span>
-              )}
             </dt>
             <dd>
               {examples(row.help).map((example) => (
-                <button
+                <Button
                   key={example}
-                  type="button"
                   className="filterSearchHelpExample"
-                  onClick={() => onExample(example)}
+                  onPress={() => onExample(example)}
                   title={t("filterSearchHelpExampleTitle", { example })}
                 >
                   {example}
-                </button>
+                </Button>
               ))}
             </dd>
           </div>
         ))}
       </dl>
-      <div className="filterSearchHelpBrowse">
-        <p>{t("filterSearchHelpBrowse")}</p>
-        <dl className="filterSearchHelpSections">
-          {BROWSE_SECTIONS.filter(
-            (section) => showSpecies || section !== "Biodiversity",
-          ).map((section) => (
-            <div key={section} className="filterSearchHelpSection">
-              <dt>{t(`filterGroup${section}`)}</dt>
-              <dd>{t(`filterSearchHelpSection${section}`)}</dd>
-            </div>
-          ))}
-        </dl>
-      </div>
     </div>
   );
 }
 
-// The text is the panel's, so it survives a visit to a filter's own page.
-export default function FilterSearch({ text, setText, inputRef }) {
+// The text and the picked rows are the panel's, so they survive a visit to a
+// filter's own page and its Clear all can drop the rows.
+export default function FilterSearch({
+  text,
+  setText,
+  touched,
+  setTouched,
+  inputRef,
+}) {
   const { t } = useTranslation();
-  const { obisDataAvailable } = useFilters();
-  const { datasetTitleSearchText, setDatasetTitleSearchText } = useSelection();
+  const { obisDataAvailable, searchText, searchIn, setSearch } = useFilters();
   const { setOpenFilter, setShowFiltersModal } = useUI();
   const [canReset, resetAll] = useResetAllFilters();
-  const listId = useId();
-  const [activeIndex, setActiveIndex] = useState(0);
-  // Picking leaves the list as it is, so several values can be picked in a
-  // row; the empty box would otherwise drop a value the moment it was removed.
-  const [touched, setTouched] = useState(() => new Set());
+  // The option in virtual focus, for the footer's key hints.
+  const [currentKey, setCurrentKey] = useState(null);
+  const [expanded, setExpanded] = useState(() => new Set());
 
   const { term, exclude } = parseFilterQuery(text);
   const places = useRegionMatches(exclude ? "" : term);
@@ -260,6 +268,7 @@ export default function FilterSearch({ text, setText, inputRef }) {
     ...useFilterModel(
       useScientificNameMatches(term, obisDataAvailable),
       exclude ? undefined : parsePartialRangeQuery(term),
+      exclude ? undefined : parseArea(term),
     ),
     regionGroup,
     canReset && {
@@ -273,7 +282,10 @@ export default function FilterSearch({ text, setText, inputRef }) {
           includeOnly: true,
           command: true,
           action: t("quickFilterCaptionReset"),
-          toggle: resetAll,
+          toggle: () => {
+            resetAll();
+            setTouched(new Set());
+          },
         },
       ],
     },
@@ -291,36 +303,98 @@ export default function FilterSearch({ text, setText, inputRef }) {
       .map((g) => ({ ...g, options: g.options.filter((o) => !o.includeOnly) }))
       .filter((g) => g.options.length > 0);
   } else if (term) {
-    const searching = datasetTitleSearchText === term;
+    const scopeOption = (id, scope, labelKey) => {
+      const searching = searchText === term && searchIn === scope;
+      return {
+        id,
+        label: t(labelKey, { term }),
+        state: searching ? "include" : undefined,
+        includeOnly: true,
+        toggle: () => setSearch(searching ? "" : term, scope),
+      };
+    };
     shown = [
       {
         key: "text",
         label: t("textSearchFilterName"),
         options: [
-          {
-            id: "text-new",
-            label: t("filterSearchTitleOption", { term }),
-            state: searching ? "include" : undefined,
-            includeOnly: true,
-            toggle: () => setDatasetTitleSearchText(searching ? "" : term),
-          },
+          scopeOption("text-new", SEARCH_TITLES, "filterSearchTitleOption"),
+          scopeOption("text-all", SEARCH_ALL, "filterSearchAllOption"),
         ],
       },
       ...shown.filter((g) => g.key !== "text"),
     ];
   }
-  shown = [...pinned, ...shown];
+  // A term only the text search answers ("dissolved oxygen levels") still
+  // offers the variable it most resembles, so it does not read as no data.
+  const eovGroup = groups.find((g) => g.key === "eovs");
+  const closest =
+    term &&
+    eovGroup &&
+    shown.every((g) => g.key === "text" || g.key === "region") &&
+    closestOption(
+      eovGroup.options.filter((o) => !o.shortcut),
+      term,
+    );
+  if (closest) {
+    shown = [
+      {
+        ...eovGroup,
+        options: [
+          {
+            ...closest,
+            label: t("filterSearchClosestOption", { label: closest.label }),
+          },
+        ],
+      },
+      ...shown,
+    ];
+  }
+  // Places come after the filter values, where their slower answer lands
+  // without shifting the suggestions already being read; the text search
+  // closes the list.
+  const tail = ["region", "text"];
+  shown = [
+    ...pinned,
+    ...exactNameFirst(
+      [
+        ...shown.filter((g) => !tail.includes(g.key)),
+        ...tail.flatMap((key) => shown.filter((g) => g.key === key)),
+      ],
+      term,
+      "region",
+    ),
+  ];
+  // The rest of a group is an option too, so the arrow keys reach it; with an
+  // empty box a group lists what's applied, which is never cut.
+  if (term) {
+    shown = shown.map((group) => {
+      const hidden = group.options.length - SHOWN_PER_GROUP;
+      if (hidden <= 1 || expanded.has(group.key)) return group;
+      return {
+        ...group,
+        options: [
+          ...group.options.slice(0, SHOWN_PER_GROUP),
+          {
+            id: "more",
+            label: t("filterSearchShowMore", { count: hidden }),
+            icon: ChevronDown,
+            command: true,
+            includeOnly: true,
+            action: t("filterSearchShowMoreAction"),
+            toggle: () => setExpanded((prev) => new Set(prev).add(group.key)),
+          },
+        ],
+      };
+    });
+  }
   const flat = shown.flatMap((group) =>
     group.options.map((option) => ({ group, option })),
   );
-  const active = Math.min(activeIndex, flat.length - 1);
-  const current = flat[active];
-
-  useEffect(() => {
-    document
-      .getElementById(`${listId}-${active}`)
-      ?.scrollIntoView?.({ block: "nearest" });
-  }, [listId, active]);
+  const optionKey = (group, option) => `${group.key}:${option.id}`;
+  const current = flat.find(
+    ({ group, option }) => optionKey(group, option) === currentKey,
+  );
 
   const targetFor = (option) =>
     exclude ? "exclude" : term ? "include" : option.state;
@@ -349,28 +423,21 @@ export default function FilterSearch({ text, setText, inputRef }) {
     if (option.closes) setShowFiltersModal(false);
   }
 
-  function clearText() {
-    setText("");
-    setTouched(new Set());
-    setActiveIndex(0);
+  // With no option in focus (nothing typed yet, or a paste, after which
+  // react-aria leaves focus unset), Enter takes the first.
+  function onKeyDown(e) {
+    if (e.key !== "Enter" || !flat.length) return;
+    if (e.currentTarget.getAttribute("aria-activedescendant")) return;
+    e.preventDefault();
+    const first = flat[0];
+    if (e.shiftKey && first.option.secondary) chooseSecondary(first.option);
+    else choose(first);
   }
 
-  function onKeyDown(e) {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      if (flat.length === 0) return;
-      const step = e.key === "ArrowDown" ? 1 : -1;
-      setActiveIndex((active + step + flat.length) % flat.length);
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      if (e.shiftKey && current?.option.secondary)
-        chooseSecondary(current.option);
-      else if (current) choose(current);
-    } else if (e.key === "Escape" && text) {
-      // A first Escape empties the box; the next one is Modal's, and closes.
-      e.stopPropagation();
-      clearText();
-    }
+  function changeText(value) {
+    setText(value);
+    setTouched(new Set());
+    setExpanded(new Set());
   }
 
   return (
@@ -378,211 +445,150 @@ export default function FilterSearch({ text, setText, inputRef }) {
       className={classNames("filterSearchPage", { excluding: exclude })}
       data-testid="filter-search"
     >
-      <div className="filterSearchField">
-        <Search size={20} aria-hidden="true" />
-        <input
-          ref={inputRef}
-          type="text"
-          role="combobox"
-          className="filterSearchInput"
-          data-testid="filter-search-input"
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value);
-            setTouched(new Set());
-            setActiveIndex(0);
-          }}
-          onKeyDown={onKeyDown}
-          placeholder={t("filterSearchPlaceholder")}
+      <h3 className="filterOptionsTitle">{t("filterSearchLabel")}</h3>
+      <Autocomplete inputValue={text} onInputChange={changeText}>
+        {/* A first Escape empties the box; the next one is Modal's, and
+            closes. */}
+        <SearchField
+          className={classNames("filterSearchField", {
+            busy: places.loading,
+          })}
           aria-label={t("filterSearchLabel")}
-          aria-autocomplete="list"
-          aria-expanded={flat.length > 0}
-          aria-controls={flat.length > 0 ? listId : undefined}
-          aria-activedescendant={current ? `${listId}-${active}` : undefined}
-        />
-        {places.loading && (
-          <span role="status" className="filterSearchLoading">
-            <Spinner size="sm" role={null} />
-            <span className="sr-only">{t("regionSearchLoading")}</span>
-          </span>
-        )}
-        {text && (
-          <button
-            type="button"
-            className="filterSearchClear"
-            data-testid="filter-search-clear"
-            onClick={() => {
-              clearText();
-              inputRef.current?.focus();
-            }}
-            title={t("filterClearSearchTitle")}
-            aria-label={t("filterClearSearchTitle")}
-          >
-            <X size={18} aria-hidden="true" />
-          </button>
-        )}
-        <kbd className="filterSearchKey">Esc</kbd>
-      </div>
-      <div className="filterSearchResults">
-        {flat.length > 0 ? (
-          <div
-            id={listId}
-            role="listbox"
-            className="filterSearchList"
-            aria-label={t("filterSearchLabel")}
-          >
-            {shown.map((group) => (
-              <div
-                key={group.key}
-                role="group"
-                aria-labelledby={`${listId}-${group.key}`}
-              >
-                <div
-                  id={`${listId}-${group.key}`}
-                  role="presentation"
-                  className="filterSearchGroupLabel"
-                >
-                  <GroupIcon groupKey={group.key} />
-                  {group.label}
-                  {group.shapes && (
-                    <span
-                      role="group"
-                      className="filterSearchGroupShapes"
-                      aria-label={t("regionSearchShape")}
-                    >
-                      {group.shapes.map((s) => (
-                        <button
-                          key={s.id}
-                          type="button"
-                          className="filterSearchGroupOpen"
-                          data-testid={`filter-search-region-${s.id}`}
-                          aria-pressed={s.pressed}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={s.choose}
-                        >
-                          {s.label}
-                        </button>
-                      ))}
-                    </span>
-                  )}
-                  {group.panelName && (
-                    <button
-                      type="button"
-                      className="filterSearchGroupOpen"
-                      data-testid="filter-search-open-panel"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => setOpenFilter(group.panelName)}
-                      aria-label={t("filterSearchOpenInPanel", {
-                        filter: group.label,
-                      })}
-                    >
-                      {t("filterSearchAllOptions")}
-                      <ChevronRight size={12} aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-                {group.options.map((option) => {
-                  const i = flat.findIndex((f) => f.option === option);
-                  return (
-                    <div
+        >
+          <Search size={16} aria-hidden="true" />
+          <Input
+            ref={inputRef}
+            className="filterSearchInput"
+            data-testid="filter-search-input"
+            placeholder={t("filterSearchPlaceholder")}
+            aria-busy={places.loading}
+            onKeyDown={onKeyDown}
+          />
+          {text && (
+            <Button
+              className="filterSearchClear"
+              data-testid="filter-search-clear"
+              title={t("filterClearSearchTitle")}
+              aria-label={t("filterClearSearchTitle")}
+            >
+              <X size={18} aria-hidden="true" />
+            </Button>
+          )}
+        </SearchField>
+        <div className="filterSearchResults">
+          {flat.length > 0 ? (
+            <ListBox
+              className="filterSearchList"
+              aria-label={t("filterSearchLabel")}
+            >
+              {shown.map((group) => (
+                <ListBoxSection key={group.key} id={group.key}>
+                  <Header className="filterSearchGroupLabel">
+                    <GroupIcon groupKey={group.key} />
+                    {group.label}
+                    {group.shapes && (
+                      <span
+                        role="group"
+                        className="filterSearchGroupShapes"
+                        aria-label={t("regionSearchShape")}
+                      >
+                        {group.shapes.map((s) => (
+                          // Pressing one leaves focus in the box.
+                          <ToggleButton
+                            key={s.id}
+                            className="filterSearchGroupOpen"
+                            data-testid={`filter-search-region-${s.id}`}
+                            isSelected={s.pressed}
+                            onChange={s.choose}
+                            preventFocusOnPress
+                          >
+                            {s.label}
+                          </ToggleButton>
+                        ))}
+                      </span>
+                    )}
+                    {group.panelName && (
+                      <Button
+                        className="filterSearchGroupOpen"
+                        data-testid="filter-search-open-panel"
+                        onPress={() => setOpenFilter(group.panelName)}
+                        preventFocusOnPress
+                        aria-label={t("filterSearchOpenInPanel", {
+                          filter: group.label,
+                        })}
+                      >
+                        {t("filterSearchAllOptions")}
+                        <ChevronRight size={12} aria-hidden="true" />
+                      </Button>
+                    )}
+                  </Header>
+                  {group.options.map((option) => (
+                    <ListBoxItem
                       key={option.id}
-                      id={`${listId}-${i}`}
-                      role="option"
-                      aria-selected={i === active}
+                      id={optionKey(group, option)}
+                      textValue={option.label}
                       className={classNames("filterSearchOption", {
-                        active: i === active,
                         shortcut: option.shortcut,
                       })}
                       data-testid="filter-search-option"
                       data-state={option.state ?? "none"}
-                      // Keeps focus in the box for consecutive picks.
-                      onMouseDown={(e) => e.preventDefault()}
-                      onMouseMove={() => setActiveIndex(i)}
-                      onClick={() => choose({ group, option })}
+                      onFocus={() => setCurrentKey(optionKey(group, option))}
+                      onPress={(e) =>
+                        e.shiftKey && option.secondary
+                          ? chooseSecondary(option)
+                          : choose({ group, option })
+                      }
                     >
-                      <span
-                        className="filterSearchOptionState"
-                        aria-hidden="true"
-                      >
-                        {option.icon && <option.icon size={14} />}
-                        {!option.command && (
-                          <OptionStateIcon
-                            isSelected={option.state === "include"}
-                            isExcluded={option.state === "exclude"}
-                          />
-                        )}
-                      </span>
-                      <span className="filterSearchOptionText">
-                        <span className="filterSearchOptionLabel">
-                          {option.state === "exclude" && (
-                            <span
-                              className="filterSearchOptionNot"
-                              aria-hidden="true"
-                            >
-                              {t("filterNotTag")}
-                            </span>
-                          )}
-                          {option.shortcut && (
-                            <span className="filterSearchOptionTag">
-                              {t("filterSearchCategoryTag")}
-                            </span>
-                          )}
-                          {option.label}
-                          {option.hint && (
-                            <span className="filterSearchOptionHint">
-                              {option.hint}
-                            </span>
-                          )}
-                          <ExcludedLabel
-                            isExcluded={option.state === "exclude"}
-                          />
-                        </span>
-                        {option.description && (
-                          <span className="filterSearchOptionDescription">
-                            {option.description}
-                          </span>
-                        )}
-                      </span>
-                      <span className="filterSearchOptionAction">
-                        {actionLabel(option)}
-                      </span>
-                      {option.secondary && (
-                        <button
-                          type="button"
-                          className="filterSearchOptionSecondary"
-                          data-testid="filter-search-option-secondary"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            chooseSecondary(option);
-                          }}
-                          aria-label={`${option.secondary.label}: ${option.label}`}
-                        >
-                          <GeoAlt size={12} aria-hidden="true" />
-                          {option.secondary.label}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-        ) : term ? (
-          <p className="filterSearchEmpty" role="status">
-            {t("filterSearchNoResults", { term })}
-          </p>
-        ) : (
-          <FilterSearchHelp
-            showSpecies={obisDataAvailable}
-            onExample={(example) => {
-              setText(example);
-              setTouched(new Set());
-              setActiveIndex(0);
-              inputRef.current?.focus();
-            }}
-          />
-        )}
-      </div>
+                      <FilterSearchOption
+                        group={group}
+                        option={option}
+                        term={term}
+                        actionLabel={actionLabel(option)}
+                        onSecondary={() => chooseSecondary(option)}
+                      />
+                    </ListBoxItem>
+                  ))}
+                </ListBoxSection>
+              ))}
+            </ListBox>
+          ) : term ? (
+            <p className="filterSearchEmpty" role="status">
+              {t("filterSearchNoResults", { term })}
+            </p>
+          ) : (
+            <FilterSearchHelp
+              showSpecies={obisDataAvailable}
+              onExample={(example) => {
+                changeText(example);
+                inputRef.current?.focus();
+              }}
+            />
+          )}
+          {places.loading && (
+            <div role="status" className="filterSearchPending">
+              <span className="filterSearchGroupLabel">
+                <GroupIcon groupKey="region" />
+                {t("regionSearchGroup")}
+              </span>
+              <span className="filterSearchPendingText">
+                <Spinner size="sm" role={null} />
+                {t("regionSearchLoading")}
+              </span>
+            </div>
+          )}
+          {places.failed && (
+            <div role="status" className="filterSearchPending">
+              <span className="filterSearchGroupLabel">
+                <GroupIcon groupKey="region" />
+                {t("regionSearchGroup")}
+              </span>
+              <span className="filterSearchPendingText">
+                {t("regionSearchFailed")}
+              </span>
+            </div>
+          )}
+        </div>
+      </Autocomplete>
       <footer className="filterSearchKeys" aria-hidden="true">
         <kbd className="filterSearchKey">↑↓</kbd>
         {t("filterSearchKeysNavigate")}
@@ -598,5 +604,67 @@ export default function FilterSearch({ text, setText, inputRef }) {
         {t("filterSearchKeysClose")}
       </footer>
     </div>
+  );
+}
+
+function FilterSearchOption({ group, option, term, actionLabel, onSecondary }) {
+  const { t } = useTranslation();
+  const highlight = (text) =>
+    group.key === "scientificName" ? (
+      <MatchHighlight text={text} query={term} />
+    ) : (
+      text
+    );
+  return (
+    <>
+      <span className="filterSearchOptionState" aria-hidden="true">
+        {option.icon && <option.icon size={14} />}
+        {!option.command && (
+          <OptionStateIcon
+            isSelected={option.state === "include"}
+            isExcluded={option.state === "exclude"}
+          />
+        )}
+      </span>
+      <span className="filterSearchOptionText">
+        <span className="filterSearchOptionLabel">
+          {option.state === "exclude" && (
+            <span className="filterSearchOptionNot" aria-hidden="true">
+              {t("filterNotTag")}
+            </span>
+          )}
+          {option.shortcut && (
+            <span className="filterSearchOptionTag">
+              {t("filterSearchCategoryTag")}
+            </span>
+          )}
+          {highlight(option.label)}
+          {option.hint && (
+            <span className="filterSearchOptionHint">
+              {highlight(option.hint)}
+            </span>
+          )}
+          <ExcludedLabel isExcluded={option.state === "exclude"} />
+        </span>
+        {option.description && (
+          <span className="filterSearchOptionDescription">
+            {option.description}
+          </span>
+        )}
+      </span>
+      <span className="filterSearchOptionAction">{actionLabel}</span>
+      {option.secondary && (
+        <Button
+          className="filterSearchOptionSecondary"
+          data-testid="filter-search-option-secondary"
+          onPress={onSecondary}
+          preventFocusOnPress
+          aria-label={`${option.secondary.label}: ${option.label}`}
+        >
+          <GeoAlt size={12} aria-hidden="true" />
+          {option.secondary.label}
+        </Button>
+      )}
+    </>
   );
 }

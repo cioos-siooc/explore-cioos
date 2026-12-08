@@ -5,6 +5,17 @@
   min-height: 0;
 }
 
+/* The tabs' root wraps the list and the body without boxing them. */
+.datasetTabsRoot {
+  display: contents;
+}
+
+/* Kept mounted (shouldForceMount), so a view left behind holds its state.
+   Not keyed on role: react-aria drops role="tabpanel" from the unselected one. */
+.datasetInspectorBody > [data-inert] {
+  display: none;
+}
+
 /* The brand tab strip's look: a teal wash at rest, solid teal when open. */
 .datasetTabs {
   flex: 0 0 auto;
@@ -13,6 +24,10 @@
   padding: 8px 12px;
   border-bottom: 1px solid var(--cioos-hairline);
   background-color: var(--cioos-white);
+}
+
+.datasetTabs[hidden] {
+  display: none;
 }
 
 .datasetTab {
@@ -29,21 +44,21 @@
   font-family: inherit;
   font-size: var(--cioos-font-size-sm);
   font-weight: 600;
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
   cursor: pointer;
   transition: background-color 0.15s ease;
 }
 
-.datasetTab:hover {
+.datasetTab[data-hovered] {
   background-color: rgb(82 167 155 / 24%);
 }
 
-.datasetTab[aria-selected="true"] {
+.datasetTab[data-selected] {
   background-color: var(--cioos-primary);
   color: var(--cioos-on-primary);
 }
 
-.datasetTab:focus-visible {
+.datasetTab[data-focus-visible] {
   outline: none;
   box-shadow: var(--cioos-focus);
 }
@@ -51,6 +66,8 @@
 /* Sections sit as white cards on the panel's wash (.datasetsPanelDetail). */
 .datasetInspectorBody {
   flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   overflow-y: auto;
 
@@ -60,6 +77,42 @@
 
   padding: var(--inspector-pad-top) var(--inspector-pad-x)
     var(--inspector-pad-bottom);
+}
+
+/* Widened over the map (useWideView): metadata and data side by side, each
+   its own scroller carrying the body's padding, so the sticky record toolbar
+   and pager still land on their edges. */
+.datasetInspector.wide .datasetInspectorBody {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  padding: 0;
+  overflow: hidden;
+}
+
+.datasetView {
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--inspector-pad-top) var(--inspector-pad-x)
+    var(--inspector-pad-bottom);
+}
+
+.datasetView + .datasetView {
+  border-left: 1px solid var(--cioos-hairline);
+}
+
+.datasetViewHeading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  font-size: var(--cioos-font-size-sm);
+  font-weight: 600;
+  color: var(--cioos-primary-800);
+}
+
+.datasetView .recordSection .cardList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
 }
 
 .datasetTitleBlock {
@@ -87,8 +140,23 @@
   font-size: var(--cioos-font-size-md);
   font-weight: 600;
   line-height: 1.3;
-  letter-spacing: -0.01em;
+
+  /* Sora's word space is narrow; across a wrapped multi-line title it read
+     as missing. */
+  word-spacing: 0.08em;
   color: var(--cioos-ink);
+
+  /* A long title would push the facts below the fold; the full one is in the
+     title attribute and in the widened view. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+.datasetInspector.wide .datasetTitle {
+  display: block;
 }
 
 .datasetTitleLive {
@@ -113,8 +181,17 @@
   gap: 6px;
 }
 
-/* Also styles the button ZoomToDataset renders into this row. */
-.datasetTitleAction,
+.datasetTitleActions {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* One button style for the whole row, ZoomToDataset's button included;
+   Citation matches it from its own stylesheet. */
+.datasetAction,
 .datasetTitleActions .zoomToDatasetButton {
   display: inline-flex;
   align-items: center;
@@ -127,20 +204,21 @@
   font-size: var(--cioos-font-size-sm);
   font-weight: 600;
   line-height: 1.3;
+  text-decoration: none;
   white-space: nowrap;
   border: 1px solid var(--cioos-hairline);
   border-radius: var(--cioos-radius);
   background-color: var(--cioos-white);
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
   cursor: pointer;
   transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease;
+    background-color var(--cioos-transition-fast),
+    border-color var(--cioos-transition-fast),
+    color var(--cioos-transition-fast);
 }
 
-.datasetTitleAction:hover,
-.datasetTitleAction:focus-visible,
+.datasetAction:hover,
+.datasetAction:focus-visible,
 .datasetTitleActions .zoomToDatasetButton:hover,
 .datasetTitleActions .zoomToDatasetButton:focus-visible {
   background-color: var(--cioos-sand);
@@ -148,14 +226,43 @@
   outline: none;
 }
 
-.datasetTitleAction:focus-visible,
+.datasetAction:focus-visible,
 .datasetTitleActions .zoomToDatasetButton:focus-visible {
   box-shadow: var(--cioos-focus);
 }
 
-.datasetTitleAction:active,
+.datasetAction:active,
 .datasetTitleActions .zoomToDatasetButton:active {
   transform: translateY(1px);
+}
+
+.datasetAction.active {
+  border-color: var(--cioos-primary);
+  background-color: var(--cioos-primary);
+  color: var(--cioos-on-primary);
+}
+
+.datasetAction.active:hover,
+.datasetAction.active:focus-visible {
+  border-color: var(--cioos-primary-800);
+  background-color: var(--cioos-primary-800);
+}
+
+/* Not faded (DESIGN.md): the surface wash with ink-60 text. */
+.datasetAction:disabled {
+  background-color: var(--cioos-surface-2);
+  color: var(--cioos-ink-60);
+  cursor: not-allowed;
+}
+
+/* Already framed: still focusable, so its title can say why. */
+.datasetTitleActions .zoomToDatasetButton:disabled,
+.datasetTitleActions .zoomToDatasetButton[aria-disabled="true"] {
+  border-color: var(--cioos-hairline);
+  background-color: var(--cioos-surface-2);
+  color: var(--cioos-ink-60);
+  cursor: default;
+  transform: none;
 }
 
 .datasetNotInResults {
@@ -183,7 +290,7 @@
   border: 0;
   background: none;
   font: inherit;
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
   text-decoration: underline;
   cursor: pointer;
 }
@@ -191,30 +298,6 @@
 .datasetNotInResultsBack:focus-visible {
   outline: none;
   box-shadow: var(--cioos-focus);
-}
-
-.datasetTitleAction:disabled {
-  color: var(--cioos-ink-60);
-  background-color: var(--cioos-surface-2);
-  cursor: not-allowed;
-}
-
-.datasetTitleAction:disabled:hover {
-  border-color: var(--cioos-hairline);
-  background-color: var(--cioos-surface-2);
-}
-
-.datasetTitleAction.active {
-  background-color: var(--cioos-primary);
-  border-color: var(--cioos-primary);
-  color: var(--cioos-on-primary);
-}
-
-.datasetTitleAction.active:hover,
-.datasetTitleAction.active:focus-visible {
-  background-color: var(--cioos-primary-700);
-  border-color: var(--cioos-primary-700);
-  color: var(--cioos-white);
 }
 
 .metadataLabel {
@@ -272,6 +355,13 @@
   margin: 0;
 }
 
+/* Marks a value taken from the catalogue record because nothing was measured. */
+.metadataProvenance {
+  font-size: var(--cioos-font-size-xs);
+  font-weight: 500;
+  color: var(--cioos-ink-80);
+}
+
 .metadataFact {
   font-size: var(--cioos-font-size-base);
   font-weight: 500;
@@ -280,11 +370,16 @@
 }
 
 /* Tags and links share .filterButton's pill box. */
+.datasetMetaSheet .metadataChip:focus-visible {
+  outline: none;
+  box-shadow: var(--cioos-focus);
+}
+
 .datasetMetaSheet .metadataChip {
   display: inline-flex;
   align-items: center;
   margin: 0;
-  padding: 2px 12px;
+  padding: 3px 12px;
   text-align: left;
   border: 1px solid var(--cioos-hairline);
   border-radius: var(--cioos-radius-pill);
@@ -326,7 +421,7 @@
   font-size: var(--cioos-font-size-2xs);
   font-weight: 500;
   letter-spacing: 0.02em;
-  color: var(--cioos-ink-60);
+  color: var(--cioos-ink-80);
 }
 
 .gridNodeOperator {
@@ -351,7 +446,19 @@
   color: var(--cioos-ink-60);
 }
 
+/* The data panel fills its scroller, so the record pager sits at its base
+   even under a short list. */
+.datasetPanel-data:not([data-inert]) {
+  display: flex;
+  flex-direction: column;
+}
+
+.datasetPanel-data {
+  flex: 1 0 auto;
+}
+
 .recordSection {
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
 }
@@ -375,6 +482,60 @@
   margin-top: 2px;
   font-size: var(--cioos-font-size-base);
   color: var(--cioos-ink-80);
+}
+
+/* The chart and its header share one white card; unlike the feature list,
+   there are no separate cards to sit on the sand. */
+.chartSection {
+  padding: 12px;
+  border: 1px solid var(--cioos-hairline);
+  border-radius: var(--cioos-radius);
+  background-color: var(--cioos-white);
+}
+
+.chartSection .recordSectionHeader {
+  margin-bottom: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.chartSectionHeader {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.viewToggle {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 2px;
+  border: 1px solid var(--cioos-hairline);
+  border-radius: var(--cioos-radius-pill);
+  background-color: var(--cioos-white);
+}
+
+.viewToggle button {
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--cioos-radius-pill);
+  background: none;
+  color: var(--cioos-ink-80);
+  font-size: var(--cioos-font-size-xs);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.viewToggle button[data-hovered] {
+  background-color: var(--cioos-surface-2);
+}
+
+.viewToggle button[data-selected] {
+  background-color: var(--cioos-primary-800);
+  color: var(--cioos-on-primary);
 }
 
 .recordMapClickHint {
@@ -405,7 +566,7 @@
   border: 1px solid var(--cioos-hairline);
   border-radius: var(--cioos-radius-pill);
   background-color: var(--cioos-white);
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
   font-size: var(--cioos-font-size-xs);
   font-weight: 700;
   cursor: pointer;
@@ -455,7 +616,7 @@
 }
 
 .recordSection .cardList {
-  margin-top: 4px;
+  margin: 4px 0 8px;
 }
 
 .recordSection .cardListToolbar {
@@ -484,7 +645,7 @@
   position: sticky;
   bottom: calc(-1 * var(--inspector-pad-bottom));
   z-index: 2;
-  margin: 8px calc(-1 * var(--inspector-pad-x))
+  margin: auto calc(-1 * var(--inspector-pad-x))
     calc(-1 * var(--inspector-pad-bottom));
   padding: 8px var(--inspector-pad-x);
   border-top: 1px solid var(--cioos-hairline);
@@ -556,7 +717,7 @@
   border: 1px solid var(--cioos-hairline);
   border-radius: var(--cioos-radius-pill);
   background-color: var(--cioos-white);
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
   font-size: var(--cioos-font-size-xs);
   font-weight: 700;
   white-space: nowrap;
@@ -635,8 +796,7 @@
   overflow-wrap: normal;
 }
 
-.listCardTag,
-.listCardTagsMore {
+.listCardTag {
   padding: 1px 7px;
   border-radius: var(--cioos-radius-pill);
   background-color: var(--cioos-surface-2);
@@ -645,25 +805,9 @@
   color: var(--cioos-ink-80);
 }
 
-.listCardTagsMore {
-  border: 1px solid var(--cioos-hairline);
-  color: var(--cioos-primary-700);
-  cursor: pointer;
-}
-
 /* The card's hover wash is the tags' own surface-2, which would swallow them. */
 .listCard:hover .listCardTag {
   background-color: var(--cioos-white);
-}
-
-.listCardTagsMore:hover {
-  border-color: var(--cioos-primary);
-  background-color: var(--cioos-white);
-}
-
-.listCardTagsMore:focus-visible {
-  outline: none;
-  box-shadow: var(--cioos-focus);
 }
 
 @media (max-width: 700px), (max-height: 500px) {

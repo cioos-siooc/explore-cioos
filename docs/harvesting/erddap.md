@@ -3,6 +3,7 @@
 > **Harvest docs:** [Workflow](workflow.md)
 > · **ERDDAP**
 > · [OBIS](obis.md)
+> · [Downloads](downloads.md)
 
 How the CIOOS Data Explorer harvester reads each ERDDAP `cdm_data_type`. The
 [workflow](workflow.md) page shows where this fits: each ERDDAP server
@@ -70,7 +71,9 @@ flowchart TD
 1. **Listing.** One `allDatasets` request per data structure (`table`,
    `grid`) per server, restricted to public datasets. Its `minTime`/`maxTime`
    are the time coverage stored for tabledap datasets, and the last fallback
-   for grids. If the listing fails, the server yields no datasets and the run
+   for grids. A single-feature dataset whose time range is open-ended (no
+   `maxTime`, e.g. ONC's live deployments) is stored as ongoing up to the
+   harvest, so it can count as real-time. If the listing fails, the server yields no datasets and the run
    fails without loading (see [Orchestration](workflow.md#orchestration)).
 2. **Pre-filters, no request issued.** When the harvest config sets
    `dataset_ids`, every other dataset is dropped without an attempt record
@@ -81,8 +84,13 @@ flowchart TD
    (`/{tabledap|griddap}/{id}.croissant`, ERDDAP 2.28+; older servers are not
    asked) is hashed when it lists source files. On an incremental run an
    unchanged hash ends the dataset here: one request, status `UNCHANGED`.
-   Database-backed datasets (no file list) are always re-harvested; federated
-   datasets are followed to their origin server (up to 3 hops). When no hash
+   Database-backed datasets (no file list) are hashed only when their
+   Croissant `temporalCoverage` is closed (`start/end`): a finished
+   deployment, whose coverage would move if data were added. That hash also
+   rolls over every 30 days (`DB_REFRESH_DAYS`), offset per dataset so the
+   refreshes spread across runs, to catch reprocessed values the metadata
+   can't show. Ongoing ones publish no coverage and are always re-harvested. Federated datasets are
+   followed to their origin server (up to 3 hops). When no hash
    is produced, the reason (`HASH_NO_FILE_LIST`, `HASH_CROISSANT_HTTP_ERROR`,
    `HASH_CROISSANT_UNREADABLE`, `HASH_CROISSANT_UNSUPPORTED`,
    `HASH_FEDERATED_UNRESOLVED`, or `HASH_CKAN_UNAVAILABLE` after a CKAN
@@ -90,17 +98,28 @@ flowchart TD
 4. **Metadata.** The dataset `info` page: global attributes and per-variable
    attributes (`standard_name`, `cf_role`, `actual_range`, units). Besides
    driving the steps below, the global attributes are also kept as the
-   dataset's [descriptive metadata](#descriptive-metadata).
+   dataset's [descriptive metadata](#descriptive-metadata). `cdm_altitude_proxy`
+   (the column standing in for depth, e.g. `PRES`) is kept in
+   `cde.datasets.cdm_altitude_proxy`; the preview plot draws that column
+   downward.
 5. **Compliance checks** (a failure is a skip, not an error):
    - `cde_ingest=false` global opts the dataset out (`INGEST_FLAG_FALSE`);
-   - `time`, `latitude`, `longitude` are required (`Grid`: lat/lon only)
-     (`MISSING_REQUIRED_VARS`; also the result of an empty or missing `info`
-     page);
+   - `time`, `latitude`, `longitude` are required (`MISSING_REQUIRED_VARS`;
+     also the result of an empty or missing `info` page). A `Grid` instead
+     needs a lat/lon extent: an axis `actual_range`, else numeric ACDD
+     `geospatial_lat_min/max` and `geospatial_lon_min/max` globals (see
+     [`Grid`](#grid-griddap));
    - at least one `standard_name` must map to a GOOS EOV
      (`NO_SUPPORTED_VARIABLES`);
    - not both `depth` and `altitude` (`DEPTH_AND_ALTITUDE`).
+
+   The failed check's message is stored as the attempt's error message and
+   shown on the harvest dataset page, so it says what the publisher should
+   change.
 6. **Feature extraction** by the type's handler (below). No rows means
-   `NO_PROFILES_FOUND`.
+   `NO_PROFILES_FOUND`, except when a declared variable (the `cf_role` ids,
+   time/depth or lat/lon) comes back with no values at all: that is an
+   `EMPTY_VARIABLE` error.
 
 Unchanged datasets are not re-harvested. The loader only bumps their
 `verified_at` and keeps their stored rows.
@@ -124,7 +143,7 @@ in `cde.profiles`, identified by the dataset's `cf_role` variables
 
 | Step | How | Requests |
 | --- | --- | --- |
-| Feature list | `distinct()` over the `cf_role` variables. When they are all `subsetVariables`, ERDDAP answers from its subset table, and per-feature lat/lon come along if latitude and longitude are subset variables too. If the `distinct()` is empty (a never-filled `cf_role` column), `orderByMinMax` with `time` instead. | 1–2 |
+| Feature list | `distinct()` over the `cf_role` variables. When they are all `subsetVariables`, ERDDAP answers from its subset table, and per-feature lat/lon come along if latitude and longitude are subset variables too. If the `distinct()` is empty (a never-filled `cf_role` column), `orderByMinMax` with `time` instead. No request when the only `cf_role` variable is a `byte`: the IOOS template's dataless `platform` container, so the dataset is one feature whose ranges come from metadata. A `timeseries_id` on `time` is refused (`NO_PROFILES_FOUND`) without a request, since its `distinct()` lists every record. | 0–2 |
 | Time / depth range | Single-feature dataset: `actual_range`, else `time_coverage_start`/`end` (missing end = ongoing). Otherwise `orderByMinMax("<cf_role vars>,time")`, and the same for `depth`/`altitude`. | 0–2 |
 | Position | Single-feature dataset: `actual_range` or `geospatial_*` globals. Subset-table positions when available. Otherwise `orderByMinMax` on latitude and on longitude. | 0–2 |
 | Record count, days with data, EOVs | See *Counting* below. | 0–3 |
@@ -218,7 +237,9 @@ dropped from both the drawn line and the sweep, when it crosses more than
 180° of longitude, when its time gap exceeds both 48 h and 4× the
 trajectory's median fix interval, or when it is longer than 50 km with less
 than 96 h between fixes. A dataset without a `cf_role=trajectory_id` is
-treated as one trajectory.
+treated as one trajectory. One whose `cf_role=trajectory_id` has more values than days
+covered, most within a single day (a per-dive counter, as on the C-PROOF
+gliders), is kept as published but flagged `TRAJECTORY_ID_PER_SEGMENT`.
 
 **Fallback** for servers without `orderBy` interval grouping, or when the
 server-side query returns nothing: only the id/lat/lon/time(/depth) columns
@@ -271,7 +292,24 @@ page:
   variable (with its EOVs), stored on `cde.datasets` and used for the WMS
   overlay.
 
-A grid with no usable lat/lon extent is skipped as `NO_PROFILES_FOUND`.
+A grid with no usable lat/lon extent fails compliance as
+`MISSING_REQUIRED_VARS`.
+
+**Unusual layouts.**
+
+- *Single-point grids* (size-1 latitude and longitude axes, e.g. a tide-gauge
+  forecast) keep their zero-area extent. The database stores it as a point and
+  the map draws it as a dot in the grid layer. It stays a `Grid` dataset:
+  linked to griddap, not downloadable through CDE.
+- *Curvilinear grids* (model grids indexed by `gridY`/`gridX`, with 2-D
+  latitude/longitude published only in a separate dataset) have no lat/lon
+  axis to read. CF would attach those 2-D coordinates through `coordinates`,
+  but a griddap can't serve them next to data variables of another shape. So
+  the extent comes from the ACDD `geospatial_lat/lon_min/max` globals, which
+  the publisher must set. Without them the dataset is skipped as
+  `MISSING_REQUIRED_VARS`, and the skip message names the globals. The same
+  applies to a grid of 2-D latitude/longitude variables, which ERDDAP gives
+  no `actual_range`.
 
 ## In the database
 
@@ -294,10 +332,11 @@ are no longer listed upstream (see [Loading](workflow.md#loading)).
 | `CDM_DATA_TYPE_UNSUPPORTED` | skipped | `cdm_data_type` is not one of the supported types |
 | `ON_SKIP_LIST` | skipped | Listed in `skipped_datasets.json` |
 | `INGEST_FLAG_FALSE` | skipped | `cde_ingest=false` global attribute |
-| `MISSING_REQUIRED_VARS` | skipped | No `time` / `latitude` / `longitude` (or no readable `info` page) |
+| `MISSING_REQUIRED_VARS` | skipped | No `time` / `latitude` / `longitude` (or no readable `info` page); a grid without a lat/lon extent |
 | `NO_SUPPORTED_VARIABLES` | skipped | No `standard_name` maps to an EOV |
 | `DEPTH_AND_ALTITUDE` | skipped | Both `depth` and `altitude` present |
-| `NO_PROFILES_FOUND` | skipped | Feature extraction returned nothing, including a failed record count (or a grid without lat/lon extent) |
+| `NO_PROFILES_FOUND` | skipped | Feature extraction returned nothing (no `cf_role` variable or a failed record count); the message names which |
+| `EMPTY_VARIABLE` | error | A declared variable (`cf_role` ids, time/depth, lat/lon) has no values: its per-feature query returned no rows |
 | `HTTP_ERROR` | error | ERDDAP answered an error status after retries (other than those read as an empty result); the message holds ERDDAP's own error text |
 | `RESPONSE_TOO_LARGE` | error | A required response passed the 200 MB cap |
 | `UNKNOWN_ERROR` | error | Any other exception |

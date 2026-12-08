@@ -1,7 +1,10 @@
 """Unit tests for dataset_types.tabledap_features on a fully-configured MagicMock dataset."""
 
+from datetime import UTC, datetime
+
 import pandas as pd
 import pytest
+from cde_harvester.core.errors import EmptyVariableError
 from cde_harvester.dataset_types import extract_features as get_profiles
 from cde_harvester.dataset_types import timeseries_profile
 from conftest import (
@@ -127,6 +130,22 @@ class TestGetProfilesEmptyAndEdgeCases:
         dropped = {w["code"]: w for w in bad_geometry_dataset.warnings}["FEATURES_DROPPED"]
         assert dropped["count"] == 1
         assert dropped["items"] == ["STATION_001"]
+        assert bad_geometry_dataset.no_features_reason == dropped["message"]
+
+    def test_bad_depth_range_kept_without_depth(self, single_station_dataset):
+        """QC-flagged recovery spikes (amundsen13107_ips5: -24413 m) land in
+        actual_range; the feature stays, only its depth range is dropped."""
+        single_station_dataset.df_variables.loc["depth", "actual_range"] = (
+            "-24413.14,77.05393"
+        )
+        result = get_profiles(single_station_dataset)
+        assert len(result) == 1
+        assert result["depth_min"].isna().all()
+        assert result["depth_max"].isna().all()
+        warning = {w["code"]: w for w in single_station_dataset.warnings}[
+            "DEPTH_RANGE_UNAVAILABLE"
+        ]
+        assert warning["items"] == ["STATION_001"]
 
     def test_unparseable_time_feature_filtered_out(self, single_station_dataset):
         """A time pandas can't represent (year 0019, a typo for 2019) coerces
@@ -223,6 +242,94 @@ def two_station_dataset(single_station_dataset):
     dataset.get_count.side_effect = _get_count
     dataset.eovs = ["oxygen", "subSurfaceTemperature"]
     return dataset
+
+
+class TestNeverFilledVariables:
+    """A declared variable with no values is a provider data problem: an
+    error, not a NO_PROFILES_FOUND skip."""
+
+    @staticmethod
+    def _no_rows_per_feature(dataset, variable, has_values):
+        answer = dataset.get_max_min.side_effect
+        dataset.get_max_min.side_effect = (
+            lambda v: pd.DataFrame() if v[-1] == variable else answer(v)
+        )
+        dataset.has_values.return_value = has_values
+
+    def test_never_filled_time_raises(self, two_station_dataset):
+        self._no_rows_per_feature(two_station_dataset, "time", has_values=False)
+        with pytest.raises(EmptyVariableError, match="time is never filled"):
+            get_profiles(two_station_dataset)
+
+    def test_time_filled_only_without_a_feature_id_raises(self, two_station_dataset):
+        self._no_rows_per_feature(two_station_dataset, "time", has_values=True)
+        with pytest.raises(
+            EmptyVariableError, match="time has values, but none on a row where station_id"
+        ):
+            get_profiles(two_station_dataset)
+
+    def test_never_filled_depth_keeps_the_dataset(self, two_station_dataset):
+        """A surface wave buoy legitimately has a depth variable but no depths."""
+        self._no_rows_per_feature(two_station_dataset, "depth", has_values=False)
+        result = get_profiles(two_station_dataset)
+        assert len(result) == 2
+        assert (result[["depth_min", "depth_max"]] == 0).all(axis=None)
+
+    def test_depth_filled_only_without_a_feature_id_raises(self, two_station_dataset):
+        self._no_rows_per_feature(two_station_dataset, "depth", has_values=True)
+        with pytest.raises(EmptyVariableError, match="depth has values, but none"):
+            get_profiles(two_station_dataset)
+
+    def test_never_filled_lat_lon_raises(self, two_station_dataset):
+        two_station_dataset.get_profile_ids.return_value = pd.DataFrame(
+            {"station_id": ["STATION_001", "STATION_002"]}
+        )
+        answer = two_station_dataset.get_max_min.side_effect
+        two_station_dataset.get_max_min.side_effect = (
+            lambda v: pd.DataFrame() if v[-1] == "latitude" else answer(v)
+        )
+        with pytest.raises(EmptyVariableError, match="No latitude/longitude"):
+            get_profiles(two_station_dataset)
+
+
+class TestAltitude:
+    @pytest.fixture
+    def altitude_dataset(self, two_station_dataset):
+        dataset = two_station_dataset
+        dataset.variables_list = [
+            "altitude" if v == "depth" else v for v in dataset.variables_list
+        ]
+        answer = dataset.get_max_min.side_effect
+
+        def _get_max_min(variables):
+            if variables[-1] != "altitude":
+                return answer(variables)
+            return pd.DataFrame(
+                {
+                    "station_id": ["STATION_001", "STATION_002"],
+                    "altitude_min": [-50.0, -30.0],
+                    "altitude_max": [-2.0, 5.0],
+                }
+            ).set_index(variables[:-1])
+
+        dataset.get_max_min.side_effect = _get_max_min
+        return dataset
+
+    def test_altitude_becomes_depth(self, altitude_dataset):
+        result = get_profiles(altitude_dataset).set_index("timeseries_id")
+        assert result.loc["STATION_001", ["depth_min", "depth_max"]].tolist() == [2, 50]
+        assert result.loc["STATION_002", ["depth_min", "depth_max"]].tolist() == [-5, 30]
+        assert not result.columns.str.startswith("altitude").any()
+
+    def test_never_filled_altitude_keeps_the_dataset(self, altitude_dataset):
+        altitude_dataset.get_max_min.side_effect = (
+            lambda v, answer=altitude_dataset.get_max_min.side_effect: (
+                pd.DataFrame() if v[-1] == "altitude" else answer(v)
+            )
+        )
+        altitude_dataset.has_values.return_value = False
+        result = get_profiles(altitude_dataset)
+        assert (result[["depth_min", "depth_max"]] == 0).all(axis=None)
 
 
 class TestPerFeatureEovs:
@@ -477,6 +584,15 @@ class TestSingleTimeseriesFromMetadata:
         assert result.loc[0, "time_min"] == pd.Timestamp("2021-02-01", tz="UTC")
         assert result.loc[0, "n_records"] == 25
         dataset.get_max_min.assert_not_called()
+
+    def test_open_ended_time_marks_the_dataset_ongoing(self, dataset):
+        """ONC publishes live deployments as actual_range [start, NaN]; the
+        listing's maxTime is then empty, so only this keeps them realtime."""
+        dataset.coverage_time_max = None
+        dataset.df_variables.loc["time", "actual_range"] = "1.788130289E9, NaN"
+        before = datetime.now(UTC)
+        get_profiles(dataset)
+        assert pd.Timestamp(dataset.coverage_time_max) >= before
 
 
 class TestIdentityCarriesBounds:

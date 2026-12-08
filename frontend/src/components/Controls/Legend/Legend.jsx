@@ -6,8 +6,10 @@ import {
   ChevronCompactUp,
   Circle,
   CircleFill,
+  Crosshair,
   HexagonFill,
   InfoCircle,
+  Palette,
 } from "react-bootstrap-icons";
 
 import {
@@ -17,13 +19,17 @@ import {
 import {
   colorScale,
   isMarkerTier,
-  bathymetryColorScale,
+  hexFillOpacityAt,
+  bathymetryPalettes,
   bathymetryLegendMinZoom,
   bathymetryScaleMin,
   bathymetryScaleMax,
   bathymetryTicks,
+  defaultBathymetryPalette,
+  trackLineColor,
 } from "../../config.js";
 import platformColors from "../../platformColors";
+import { platformCategory } from "../../../platformVocab.js";
 import {
   DEFAULT_DATA_LAYERS,
   anyTrajectoryLayerOn,
@@ -42,6 +48,7 @@ import { useTips } from "../../../state/tips/TipsProvider.jsx";
 import "./styles.css";
 import classNames from "classnames";
 import isEmpty from "lodash-es/isEmpty";
+import { ToggleButton } from "../../ui/Button.jsx";
 
 // Up to billions: a full-catalogue maximum runs into the millions.
 const COUNT_UNITS = [
@@ -69,7 +76,7 @@ function formatDepth(metres) {
   return metres >= 1000 ? `${metres / 1000}k` : `${metres}`;
 }
 
-// 0..1 along the bar; the bar is logarithmic (see bathymetryColorScale).
+// 0..1 along the bar; the bar is logarithmic (see bathymetryScaleMin).
 const LOG_MIN = Math.log10(bathymetryScaleMin);
 const LOG_SPAN = Math.log10(bathymetryScaleMax) - LOG_MIN;
 function depthPosition(metres) {
@@ -81,8 +88,64 @@ const LEGEND_TIPS = ["trajectory"];
 // Mid-ramp: either end would make the icon claim a count.
 const HEX_ICON_COLOR = colorScale[Math.floor(colorScale.length / 2)];
 
+const GROUP_ICON_SIZE = 14;
+
+const HEX_ICON = (
+  <HexagonFill
+    className="legendGroupIcon"
+    size={GROUP_ICON_SIZE}
+    fill={HEX_ICON_COLOR}
+    aria-hidden="true"
+  />
+);
+
+const TRACK_ICON = (
+  <svg
+    className="legendGroupIcon"
+    width={GROUP_ICON_SIZE}
+    height={GROUP_ICON_SIZE}
+    viewBox="0 0 11 11"
+    aria-hidden="true"
+  >
+    <line
+      x1="1"
+      y1="9.5"
+      x2="10"
+      y2="1.5"
+      stroke={trackLineColor}
+      strokeWidth="2.5"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+// The map's griddap footprint: a dashed navy edge on a white casing.
+const GRIDDAP_ICON = (
+  <svg
+    className="legendGroupIcon"
+    width={GROUP_ICON_SIZE}
+    height={GROUP_ICON_SIZE}
+    viewBox="0 0 11 11"
+    aria-hidden="true"
+  >
+    <rect
+      x="1"
+      y="1.5"
+      width="9"
+      height="8"
+      style={{ fill: "var(--cioos-white)", stroke: "var(--cioos-grid-700)" }}
+      strokeWidth="1.5"
+      strokeDasharray="2 1.5"
+    />
+  </svg>
+);
+
+// Keyed by layerControls' key.
+const LAYER_ICONS = { griddap: GRIDDAP_ICON };
+
 // Evenly spaced subset, always keeping first and last, so labels don't overlap.
-function pickTickIndices(n, maxTicks = 5) {
+// Four by default: five collided ("396 1.5k") once the top value went compact.
+function pickTickIndices(n, maxTicks = 4) {
   if (maxTicks < 2) return [0];
   if (n <= maxTicks) return Array.from({ length: n }, (_, i) => i);
   const step = (n - 1) / (maxTicks - 1);
@@ -93,21 +156,29 @@ function pickTickIndices(n, maxTicks = 5) {
 
 // A group's label row carries the switch that hides the whole group, which is
 // why the marker keys sit with the hex ramp: same observations, other zooms.
+const MIN_BAR_OPACITY = 0.45;
+
 export default function Legend({
   // Point-tier range, read by the marker size key.
   currentRangeLevel,
   // The one domain every hexagon is coloured over (see MapStateProvider).
   hexRangeLevel,
   // The domain is the on-screen hexes' extent, so the ticks move with the camera.
-  hexRangeScaledToView = false,
   loading,
   zoom,
   platformsAvailable = [],
   // { observations, bathymetry, tracks }, each { key, label, checked, onChange };
-  // absent members render their entry without a switch.
+  // absent members render their entry without a switch. bathymetry also
+  // carries { palette, onPaletteChange }.
   controls = {},
   layerControls = [],
   dataLayers,
+  // The NONNA sounding under the latest click, marked on the depth bar.
+  depthReading,
+  // { active, onChange }: the tool that turns map clicks into depth readings.
+  depthTool,
+  // A gridded overlay hides the hexes and points (see Map's WMS effect).
+  wmsOverlayActive = false,
 }) {
   const { t } = useTranslation();
   const [legendOpen, setLegendOpen] = useState(true);
@@ -158,7 +229,7 @@ export default function Legend({
         title={label}
         aria-label={label}
       >
-        <InfoCircle size={11} aria-hidden="true" />
+        <InfoCircle size={13} aria-hidden="true" />
       </button>
     );
   }
@@ -168,14 +239,15 @@ export default function Legend({
   function renderGroup(
     key,
     label,
-    { control, tooltip, idSuffix = "" } = {},
+    { icon, control, tooltip, action, idSuffix = "" } = {},
     children,
   ) {
     const help = renderHelpButton(key);
     return (
       <div className="legendGroup" key={key}>
-        {(label || control || help) && (
+        {(label || control || help || action) && (
           <div className="legendGroupLabelRow">
+            {icon}
             {control && (
               <Switch
                 id={`mapLayer-${control.key}${idSuffix}`}
@@ -193,6 +265,7 @@ export default function Legend({
               label
             )}
             {help}
+            {action}
           </div>
         )}
         {children}
@@ -210,6 +283,11 @@ export default function Legend({
     );
   }
 
+  // As faint as the cells it keys, so a swatch matches the map. Floored: past
+  // the basemap hand-over the cells are a tint under their border, and a bar
+  // that faint couldn't be read at all.
+  const barOpacity = Math.max(hexFillOpacityAt(zoom), MIN_BAR_OPACITY);
+
   // Stops are spaced by scale index, not value: the counts are power/log scaled
   // and a linear-value axis would collapse into the dominant high-count colour.
   function renderColorBar(scale, rangeLevel, dimmed, maxTicks) {
@@ -224,17 +302,15 @@ export default function Legend({
             .map((cs, i) => `${cs.color} ${((i / denom) * 100).toFixed(1)}%`)
             .join(", ")})`;
     const tickIndices = pickTickIndices(n, maxTicks);
-    // /legend clamps the top to a high percentile (rampRange in
-    // web-api/routes/legend.js), so a clamped top tick isn't the real maximum.
+    // The ramp top is a high percentile (rampRange in web-api/routes/legend.js,
+    // viewportCountRange for the view), so a clamped top tick isn't the real
+    // maximum.
     const clamped = rangeLevel?.[2] > rangeLevel?.[1];
     return (
-      <div
-        className={classNames({ legendDimmed: dimmed })}
-        title={hexRangeScaledToView ? t("legendScaledToView") : undefined}
-      >
+      <div className={classNames({ legendDimmed: dimmed })}>
         <div
           className="legendColorBar"
-          style={{ background: gradient }}
+          style={{ background: gradient, opacity: barOpacity }}
           aria-hidden="true"
         />
         <div className="legendColorBarTicks">
@@ -265,8 +341,9 @@ export default function Legend({
   }
 
   // The catalog's full palette would promise markers the map never draws.
+  const categoriesAvailable = new Set(platformsAvailable.map(platformCategory));
   const platformSwatches = platformColors.filter((pc) =>
-    platformsAvailable.includes(pc.platform),
+    categoriesAvailable.has(pc.platform),
   );
 
   function renderMetricTitle() {
@@ -300,24 +377,11 @@ export default function Legend({
   }
 
   // Deliberately one ramp for every kind of hexagon: what a hexagon holds is in
-  // its tooltip, not in a second colour domain. `labelled` is false only on the
-  // compact card (see compactRamp).
-  function renderHexEntry(labelled, maxTicks) {
+  // its tooltip, not in a second colour domain.
+  function renderHexEntry(maxTicks) {
     if (!hexesOnMap || isEmpty(hexRangeLevel)) return null;
     return (
       <div className="legendSubsection">
-        {labelled &&
-          renderSubCaption(t("legendHexes"), {
-            icon: (
-              <HexagonFill
-                className="legendSubIcon"
-                size={9}
-                fill={HEX_ICON_COLOR}
-                aria-hidden="true"
-              />
-            ),
-            help: "hexes",
-          })}
         {renderColorBar(
           colorScale,
           hexRangeLevel,
@@ -333,20 +397,31 @@ export default function Legend({
     // is false, so the bar would flash on before its raster exists.
     if (!Number.isFinite(zoom) || zoom < bathymetryLegendMinZoom) return null;
     const hidden = controls.bathymetry ? !controls.bathymetry.checked : false;
+    const palette = controls.bathymetry?.palette ?? defaultBathymetryPalette;
     // Anchors sit at their own depths, so the gradient is uneven by design.
-    const gradient = `linear-gradient(to right, ${bathymetryColorScale
+    const gradient = `linear-gradient(to right, ${bathymetryPalettes[palette]
       .map(
         ({ depth, color }) =>
           `${color} ${(depthPosition(depth) * 100).toFixed(1)}%`,
       )
       .join(", ")})`;
+    const depth = hidden ? undefined : depthReading?.depth;
     return (
       <div className={classNames({ legendDimmed: hidden })}>
         <div
           className="legendColorBar"
           style={{ background: gradient }}
           aria-hidden="true"
-        />
+        >
+          {depth > 0 && (
+            <span
+              className="legendDepthMarker"
+              style={{
+                left: `${depthPosition(Math.min(Math.max(depth, bathymetryScaleMin), bathymetryScaleMax)) * 100}%`,
+              }}
+            />
+          )}
+        </div>
         <div className="legendColorBarTicks">
           {bathymetryTicks.map((metres, i) => {
             const align =
@@ -403,37 +478,48 @@ export default function Legend({
             </span>
             {ramped && (
               <>
-                <span className="legendItemLabel">&lt;</span>
                 <span className="legendSwatch">
                   <span className="legendPointCircle large" />
+                </span>
+                <span className="legendItemLabel">
+                  {`≥ ${formatCount(hi, true)}`}
                 </span>
               </>
             )}
           </div>
         </div>
-        {platformSwatches.length > 0 && (
-          <div className={dimClass}>
-            {/* No icon: a grey filled circle read as the "Unknown" platform rather than
-                as a heading. */}
-            {renderSubCaption(t("legendPlatformType"))}
-            <div className="legendItems">
-              {platformSwatches.map((pc) => (
-                <div className="legendItem" key={pc.platform}>
-                  <CircleFill
-                    className="legendSwatch platformGlyph"
-                    size={10}
-                    fill={pc.color}
-                    aria-hidden="true"
-                  />
-                  <span className="legendItemLabel">
-                    {capitalizeFirstLetter(t(pc.platform))}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        {renderPlatformKey()}
       </>
+    );
+  }
+
+  function renderPlatformKey() {
+    if (!pointsOnMap || !platformSwatches.length) return null;
+    return (
+      <div
+        className={classNames("legendSubsection", {
+          legendDimmed: observationsHidden,
+        })}
+      >
+        {/* No icon: a grey filled circle read as the "Unknown" platform rather than
+            as a heading. */}
+        {renderSubCaption(t("legendPlatformType"))}
+        <div className="legendItems">
+          {platformSwatches.map((pc) => (
+            <div className="legendItem" key={pc.platform}>
+              <CircleFill
+                className="legendSwatch platformGlyph"
+                size={10}
+                fill={pc.color}
+                aria-hidden="true"
+              />
+              <span className="legendItemLabel">
+                {capitalizeFirstLetter(t(pc.platform))}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
     );
   }
 
@@ -451,14 +537,16 @@ export default function Legend({
     return (
       <div className="legendLayerItems">
         {layerControls.map((control) => (
-          <Switch
-            key={control.key}
-            id={`mapLayer-${control.key}`}
-            label={control.label}
-            checked={control.checked}
-            onChange={control.onChange}
-            tipTarget={control.tipTarget}
-          />
+          <div className="legendLayerItem" key={control.key}>
+            {LAYER_ICONS[control.key]}
+            <Switch
+              id={`mapLayer-${control.key}`}
+              label={control.label}
+              checked={control.checked}
+              onChange={control.onChange}
+              tipTarget={control.tipTarget}
+            />
+          </div>
         ))}
       </div>
     );
@@ -466,25 +554,71 @@ export default function Legend({
 
   const countStatus = renderCountStatus();
   const markerKeys = renderMarkerKeys();
-  const hexEntry = renderHexEntry(true);
-  // The compact card keeps only the hex ramp: its days-of-data reading is the one
-  // key the map can't give. Four ticks fit a phone corner.
-  const compactHexEntry = compact ? renderHexEntry(false, 4) : null;
+  const hexEntry = renderHexEntry();
+  // The compact card keeps the keys the map can't give: the hex ramp's
+  // days-of-data reading and, at the marker tier, which hue is which platform.
+  // Four ticks fit a phone corner. Neither while an overlay hides what they key.
+  const compactKeys = compact && !wmsOverlayActive;
+  const compactHexEntry = compactKeys ? renderHexEntry(4) : null;
+  const compactPlatformKey = compactKeys ? renderPlatformKey() : null;
+  const observationsIcon = hexesOnMap ? HEX_ICON : undefined;
   const compactRamp =
-    compactHexEntry &&
+    (compactHexEntry || compactPlatformKey) &&
     renderGroup(
       "observations",
       renderMetricTitle(),
       {
+        icon: observationsIcon,
         control: controls.observations,
         tooltip: t("legendMetricDaysTitle"),
         // The dialog's copy of this switch is on screen at the same time.
         idSuffix: "-compact",
       },
-      compactHexEntry,
+      <>
+        {compactHexEntry}
+        {compactPlatformKey}
+      </>,
     );
   const trackKeys = renderTrackKeys();
   const bathymetryBar = renderBathymetryBar();
+  const depthToolButton = depthTool && (
+    <ToggleButton
+      className={classNames("legendToolButton", { active: depthTool.active })}
+      onChange={() => {
+        depthTool.onChange(!depthTool.active);
+        // The dialog covers the map the tool is about to be used on.
+        if (!depthTool.active) setDetailOpen(false);
+      }}
+      isDisabled={controls.bathymetry ? !controls.bathymetry.checked : false}
+      isSelected={depthTool.active}
+      title={t(depthTool.active ? "legendDepthToolExit" : "legendDepthTool")}
+      aria-label={t("legendDepthTool")}
+    >
+      <Crosshair size={11} aria-hidden="true" />
+    </ToggleButton>
+  );
+  // Two palettes, so one button: pressed is CHS's, and the bar shows which.
+  const chsColours = controls.bathymetry?.palette === "chs";
+  const paletteButton = controls.bathymetry?.onPaletteChange && (
+    <ToggleButton
+      className={classNames("legendToolButton", { active: chsColours })}
+      onChange={() =>
+        controls.bathymetry.onPaletteChange(
+          chsColours ? defaultBathymetryPalette : "chs",
+        )
+      }
+      isDisabled={!controls.bathymetry.checked}
+      isSelected={chsColours}
+      title={t(
+        chsColours
+          ? "legendBathymetryPaletteToDeep"
+          : "legendBathymetryPaletteToChs",
+      )}
+      aria-label={t("legendBathymetryPaletteChs")}
+    >
+      <Palette size={11} aria-hidden="true" />
+    </ToggleButton>
+  );
   const layerSwitches = renderLayerSwitches();
 
   // The last group's switches are labelled already, so they stand in its label
@@ -495,6 +629,7 @@ export default function Legend({
         "observations",
         renderMetricTitle(),
         {
+          icon: observationsIcon,
           control: controls.observations,
           tooltip: t("legendMetricDaysTitle"),
         },
@@ -508,14 +643,23 @@ export default function Legend({
       renderGroup(
         "trajectories",
         t("legendGroupTrajectories"),
-        { control: controls.tracks },
+        { icon: TRACK_ICON, control: controls.tracks },
         trackKeys,
       ),
     bathymetryBar &&
       renderGroup(
         "seafloor",
         t("legendBathymetry"),
-        { control: controls.bathymetry, tooltip: t("legendBathymetryTitle") },
+        {
+          control: controls.bathymetry,
+          tooltip: t("legendBathymetryTitle"),
+          action: (
+            <>
+              {paletteButton}
+              {depthToolButton}
+            </>
+          ),
+        },
         bathymetryBar,
       ),
     layerSwitches && renderGroup("layers", layerSwitches),

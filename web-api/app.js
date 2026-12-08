@@ -1,14 +1,9 @@
-// Must be required before any router: it patches Layer.prototype's `handle`
-// setter, so routes registered earlier bypass it and a rejection there exits
-// the process.
-require("express-async-errors");
-
 const createError = require("http-errors");
 const express = require("express");
 const logger = require("morgan");
 const cors = require("cors");
+require("./utils/upstreamUserAgent");
 
-const Sentry = require("@sentry/node");
 const swaggerUi = require("swagger-ui-express");
 const downloadRouter = require("./routes/download");
 const indexRouter = require("./routes/index");
@@ -27,11 +22,13 @@ const griddapTimeRangeRouter = require("./routes/griddapTimeRange");
 const downloadEstimateRouter = require("./routes/downloadEstimate");
 const scientificNamesRouter = require("./routes/scientificNames");
 const obisNodesRouter = require("./routes/obisNodes");
+const cataloguesRouter = require("./routes/catalogues");
 const erddapServersRouter = require("./routes/erddapServers");
 const harvestRouter = require("./routes/harvest");
-const harvestDownloadsRouter = require("./routes/harvestDownloads");
 const trajectoriesRouter = require("./routes/trajectories");
 const nonnaRouter = require("./routes/nonna");
+const depthRouter = require("./routes/depth");
+const emodnetRouter = require("./routes/emodnet");
 const coverageHistogramRouter = require("./routes/coverageHistogram");
 const swaggerSpec = require("./swagger");
 
@@ -95,13 +92,15 @@ app.use("/griddapTimeRange", griddapTimeRangeRouter);
 app.use("/downloadEstimate", downloadEstimateRouter);
 app.use("/scientificNames", scientificNamesRouter);
 app.use("/obisNodes", obisNodesRouter);
+app.use("/catalogues", cataloguesRouter);
 app.use("/erddapServers", erddapServersRouter);
 // Mounted before /harvest so its literal paths aren't matched by that
 // router's /:runId-style routes.
-app.use("/harvest/downloads", harvestDownloadsRouter);
 app.use("/harvest", harvestRouter);
 app.use("/trajectories", trajectoriesRouter);
 app.use("/nonna", nonnaRouter);
+app.use("/depth", depthRouter);
+app.use("/emodnet", emodnetRouter);
 app.use("/coverageHistogram", coverageHistogramRouter);
 
 if (process.env.ENABLE_API_DOCS !== "false") {
@@ -124,10 +123,6 @@ if (process.env.ENABLE_API_DOCS !== "false") {
 app.use((req, res, next) => {
   next(createError(404));
 });
-
-// After the routes and the 404, before the JSON handler: it only sees errors
-// from middleware registered above it.
-Sentry.setupExpressErrorHandler(app);
 
 // `statusCode` is what utils/dbFilter.js marks its client errors with,
 // `status` is http-errors' spelling; anything unlabelled is a 500.

@@ -3,7 +3,10 @@ const express = require("express");
 const router = express.Router();
 const db = require("../db");
 const { check } = require("express-validator");
-const { pipeline } = require("../utils/routePipeline");
+const {
+  pipeline,
+  SLOW_ROUTE_CACHE_DURATION,
+} = require("../utils/routePipeline");
 
 const createDBFilter = require("../utils/dbFilter");
 const {
@@ -32,9 +35,8 @@ const TIME_BIN_WIDTHS_MS = [
   10 * YEAR_MS,
   25 * YEAR_MS,
 ];
-// High enough that the default 1900-to-now window lands on the one-year rung
-// rather than the five-year one.
-const TARGET_TIME_BINS = 150;
+// The default 1900-to-now window lands on the half-year rung.
+const TARGET_TIME_BINS = 300;
 
 // Deliberately not the `metric` parameter: that one belongs to the hex ramp
 // (utils/hexMetric.js) and the shared filter validators check it strictly.
@@ -51,7 +53,7 @@ const GROUP_BY = {
     kindExpr: "CASE WHEN d.source_type = 'obis' THEN 'obis' ELSE 'erddap' END",
   },
   platform: {
-    keyExpr: "coalesce(nullif(d.platform, ''), 'unknown')",
+    keyExpr: "coalesce(nullif(d.platform_category, ''), 'unknown')",
     kindExpr: "'platform'",
   },
   dataType: {
@@ -278,6 +280,7 @@ function rankSeriesFromCells(rows) {
 router.get(
   "/",
   ...pipeline({
+    cacheFor: SLOW_ROUTE_CACHE_DURATION,
     checks: [
       check("count").isIn(COUNTS).optional(),
       check("view").isIn(VIEWS).optional(),

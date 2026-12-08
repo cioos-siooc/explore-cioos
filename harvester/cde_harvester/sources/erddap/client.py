@@ -7,6 +7,7 @@ import logging
 import re
 import tempfile
 import time
+import zlib
 from urllib.parse import unquote, urlparse
 
 import diskcache as dc
@@ -26,6 +27,7 @@ from cde_harvester.core.errors import (
     ResponseTooLargeError,
 )
 from cde_harvester.sources.erddap.dataset import Dataset
+from cde_harvester.user_agent import USER_AGENT
 
 logging.getLogger("urllib3").setLevel(logging.WARNING)
 
@@ -35,6 +37,25 @@ MAX_RESPONSE_SIZE = 2e8
 # Bodies above this spill to disk, so a multi-hundred-MB orderByCount needn't fit in RAM.
 SPOOL_MAX_IN_MEMORY = 8 * 1024 * 1024
 DOWNLOAD_CHUNK_SIZE = 1024 * 1024
+
+# pandas 2's datetime64[ns] range. pandas 3 parses beyond it, which would let
+# typo years like 0019 through as real data; outside it counts as unparseable.
+PLAUSIBLE_TIME_MIN = pd.Timestamp.min.tz_localize("UTC")
+PLAUSIBLE_TIME_MAX = pd.Timestamp.max.tz_localize("UTC")
+
+# Long enough for a re-run after an interrupted harvest, short enough that a
+# changed dataset isn't re-harvested from stale responses for long.
+CACHE_TTL_SECONDS = 12 * 3600
+
+# Mixed into every Croissant hash: bump it when a harvester or schema change must
+# reach every dataset, so the next run re-harvests instead of skipping as unchanged.
+HARVEST_VERSION = 4
+
+# Servers that moved, current URL -> former. Croissant contentUrls carry the
+# request host, so without this every hash stored before the move would miss.
+ERDDAP_FORMER_URLS = {
+    "https://erddap.cioosatlantic.ca/erddap": "https://cioosatlantic.ca/erddap",
+}
 
 
 class _SpooledBody(tempfile.SpooledTemporaryFile):
@@ -69,6 +90,38 @@ CROISSANT_MIN_VERSION = (2, 28)
 
 _ERDDAP_VERSION_RE = re.compile(r"ERDDAP_version=(\d+)\.(\d+)")
 
+_JSON_ESCAPE_RE = re.compile(r"\\(.)", re.DOTALL)
+
+
+def _loads_croissant(text):
+    r"""ERDDAP 2.31 copies an attribute's backslash unescaped into some
+    Croissant fields: long_name GPRMC\.EWHEM becomes invalid JSON."""
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return json.loads(_JSON_ESCAPE_RE.sub(
+            lambda m: m[0] if m[1] in '"\\/bfnrtu' else "\\" + m[0], text
+        ))
+
+
+def _croissant_digest(doc, salt=""):
+    canonical = json.dumps(doc, sort_keys=True, separators=(",", ":"))
+    for current, former in ERDDAP_FORMER_URLS.items():
+        canonical = canonical.replace(f"{current}/files/", f"{former}/files/")
+    return hashlib.sha256(f"{HARVEST_VERSION}{salt}:{canonical}".encode()).hexdigest()
+
+
+# A finished database-backed dataset's Croissant can't reveal reprocessed values,
+# so its hash also rolls over every DB_REFRESH_DAYS. The per-dataset offset
+# spreads those refreshes across runs instead of re-harvesting a whole server
+# (ONC: ~5 h) at once.
+DB_REFRESH_DAYS = 30
+
+
+def _refresh_period(dataset_id):
+    days = int(time.time() // 86400) + zlib.crc32(dataset_id.encode()) % DB_REFRESH_DAYS
+    return days // DB_REFRESH_DAYS
+
 
 def _croissant_source_url(doc):
     match = re.search(r"sourceUrl=(\S+)", doc.get("description") or "")
@@ -83,6 +136,7 @@ def _parse_erddap_source(source_url):
 
 def _build_retry_session() -> requests.Session:
     session = requests.Session()
+    session.headers["User-Agent"] = USER_AGENT
     retry = Retry(
         total=3,
         backoff_factor=1.0,         # waits 0s, 2s, 4s between attempts
@@ -103,12 +157,7 @@ class ERDDAP:
         self.cache_requests = cache_requests
 
         if cache_requests:
-            self.cache = dc.Cache(
-                "harvester_cache",
-                eviction_policy="none",
-                size_limit=10000000000,
-                cull_limit=0,
-            )
+            self.cache = dc.Cache("harvester_cache", size_limit=10000000000)
             print("Cache stats:")
             print("eviction_policy", self.cache.eviction_policy)
             print("count", self.cache.count)
@@ -149,6 +198,7 @@ class ERDDAP:
                 frame = self.erddap_csv_to_df(
                     f'/tabledap/allDatasets.csv?&accessible="public"&dataStructure="{structure}"',
                     skiprows=[1, 2],
+                    cache=False,
                 )
                 # Tag the requested structure ourselves — older ERDDAPs omit
                 # the dataStructure column from the listing.
@@ -170,9 +220,10 @@ class ERDDAP:
         is_timestamp = s.startswith("1.") or s.startswith("-1.")
 
         if is_timestamp:
-            return pd.to_datetime(s, unit="s", utc=True)
-
-        return pd.to_datetime(s, errors="coerce", utc=True)
+            ts = pd.to_datetime(float(s), unit="s", utc=True)
+        else:
+            ts = pd.to_datetime(s, errors="coerce", utc=True)
+        return ts if PLAUSIBLE_TIME_MIN <= ts <= PLAUSIBLE_TIME_MAX else pd.NaT
 
     def parse_erddap_dates(series):
         """ERDDAP dates come either as timestamps or ISO 8601 datetimes"""
@@ -180,11 +231,12 @@ class ERDDAP:
         is_timestamp = time.startswith("1.") or time.startswith("-1.")
 
         if is_timestamp:
-            return pd.to_datetime(series, unit="s", utc=True)
+            parsed = pd.to_datetime(pd.to_numeric(series), unit="s", utc=True)
+        else:
+            parsed = pd.to_datetime(series, errors="coerce", utc=True, format="ISO8601")
+        return parsed.where(parsed.between(PLAUSIBLE_TIME_MIN, PLAUSIBLE_TIME_MAX))
 
-        return pd.to_datetime(series, errors="coerce", utc=True, format="ISO8601")
-
-    def erddap_csv_to_df(self, url, skiprows=(1,), dataset=None):
+    def erddap_csv_to_df(self, url, skiprows=(1,), dataset=None, cache=True):
         """Errors raise up to the dataset loop, so the dataset gets skipped."""
         if dataset:
             logger = dataset.logger
@@ -206,7 +258,9 @@ class ERDDAP:
         if dataset is not None:
             dataset.queried_urls.append(decoded_url)
 
-        response, body = self._fetch(url_combined, decoded_url, logger)
+        response, body = self._fetch(
+            url_combined, decoded_url, logger, cache=cache and self.cache_requests
+        )
         if response.status_code == 504 and dataset is not None:
             self.gateway_timeouts.setdefault(dataset.id, time.monotonic())
 
@@ -259,22 +313,21 @@ class ERDDAP:
         finally:
             body.close()
 
-    def _fetch(self, url_combined, decoded_url, logger):
+    def _fetch(self, url_combined, decoded_url, logger, cache=False):
         """Return (response, body), body a seekable binary stream at 0.
 
         A 200 body is streamed and abandoned past MAX_RESPONSE_SIZE. Non-200
         bodies are read whole on purpose: they are small error pages the caller
-        matches on .text.
+        matches on .text. Only 200 bodies are cached, streamed to and from disk
+        files so a cached response never has to fit in memory.
         """
-        if self.cache_requests and url_combined in self.cache:
-            status_code, url, reason, encoding, content = self.cache[url_combined]
-            response = requests.Response()
-            response.status_code = status_code
-            response.url = url
-            response.reason = reason
-            response.encoding = encoding
-            response._content = content
-            return response, io.BytesIO(content)
+        if cache:
+            cached, meta = self.cache.get(url_combined, read=True, tag=True)
+            if cached is not None:
+                response = requests.Response()
+                response.status_code = 200
+                response.url, response.encoding = json.loads(meta)
+                return response, cached
 
         response = self.session.get(url_combined, timeout=3600, stream=True)
         try:
@@ -282,16 +335,12 @@ class ERDDAP:
         finally:
             response.close()
 
-        if self.cache_requests:
-            logger.debug("CACHE MISS")
-            # A streamed Response can't be pickled; this re-materializes the body
-            # in memory, so caching stays a local-development convenience.
-            content = body.read()
-            body.seek(0)
-            self.cache[url_combined] = (
-                response.status_code, response.url, response.reason,
-                response.encoding, content,
+        if cache and response.status_code == 200:
+            self.cache.set(
+                url_combined, body, read=True, expire=CACHE_TTL_SECONDS,
+                tag=json.dumps([response.url, response.encoding]),
             )
+            body.seek(0)
         return response, body
 
     @staticmethod
@@ -315,12 +364,13 @@ class ERDDAP:
 
     def get_croissant_fingerprint(self, erddap_base, dataset_id, _hops=0,
                                   dap="tabledap"):
-        """Return (content_hash, has_files, reason) from the dataset's Croissant.
+        """Return (content_hash, reliable, reason) from the dataset's Croissant.
 
-        The hash is a reliable change signal only when source files are listed,
-        so database-backed datasets are never skipped. Federated datasets are
-        followed to their origin (max 3 hops). Fail-open: (None, False, <HASH_*
-        reason>) on any error.
+        The hash is a reliable change signal when source files are listed, or
+        for a database-backed dataset with a closed temporalCoverage: a
+        finished deployment, whose coverage would move if data were added.
+        Federated datasets are followed to their origin (max 3 hops).
+        Fail-open: (None, False, <HASH_* reason>) on any error.
         """
         erddap_base = erddap_base.rstrip("/")
         if not self._supports_croissant(erddap_base):
@@ -332,7 +382,7 @@ class ERDDAP:
             )
             if response.status_code != 200:
                 return None, False, HASH_CROISSANT_HTTP_ERROR
-            doc = response.json()
+            doc = _loads_croissant(response.text)
         except Exception:
             self.logger.warning(
                 "Could not read Croissant for %s", dataset_id, exc_info=True
@@ -344,10 +394,7 @@ class ERDDAP:
             distribution = [distribution]
         if any(isinstance(d, dict) and d.get("@type") == "cr:FileObject"
                for d in distribution):
-            digest = hashlib.sha256(
-                json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
-            ).hexdigest()
-            return digest, True, None
+            return _croissant_digest(doc), True, None
 
         if _hops < 3:
             origin = _parse_erddap_source(_croissant_source_url(doc))
@@ -355,6 +402,11 @@ class ERDDAP:
                 return self.get_croissant_fingerprint(
                     origin[0], origin[2], _hops + 1, dap=origin[1]
                 )
+            # An ongoing database-backed dataset publishes no temporalCoverage
+            # (ONC: 109 of 1773), and its metadata need not move with its data.
+            start, _, end = str(doc.get("temporalCoverage") or "").partition("/")
+            if start and end and end != "..":
+                return _croissant_digest(doc, f":{_refresh_period(dataset_id)}"), True, None
             return None, False, HASH_NO_FILE_LIST
 
         return None, False, HASH_FEDERATED_UNRESOLVED

@@ -14,6 +14,8 @@ from urllib3.util.retry import Retry
 
 from cde_harvester.core.observability import run_logger
 from cde_harvester.core.record_metadata import from_ckan
+from cde_harvester.sources.erddap.client import ERDDAP_FORMER_URLS
+from cde_harvester.user_agent import USER_AGENT
 
 CKAN_API_URL = "https://catalogue.cioos.ca/api/3"
 
@@ -23,6 +25,7 @@ _RETRY_STATUSES = (408, 429, 500, 502, 503, 504, 520, 522, 524)
 
 def _build_ckan_session() -> requests.Session:
     session = requests.Session()
+    session.headers["User-Agent"] = USER_AGENT
     retry = Retry(
         total=4,
         backoff_factor=1.0,         # waits 0s, 2s, 4s, 8s between attempts
@@ -70,9 +73,30 @@ def split_erddap_url(url):
     return (erddap_host, dataset_id)
 
 
+def _bare_url(url):
+    return re.sub(r"^https?://", "", url.strip().lower()).rstrip("/")
+
+
+# CKAN records keep linking a moved server's former URL.
+_CURRENT_BY_FORMER = {_bare_url(f): _bare_url(c) for c, f in ERDDAP_FORMER_URLS.items()}
+
+
 def erddap_join_key(url):
     """Scheme/case-insensitive key so http/https variants of one server still join."""
-    return re.sub(r"^https?://", "", url.strip().lower()).rstrip("/")
+    key = _bare_url(url)
+    return _CURRENT_BY_FORMER.get(key, key)
+
+
+def ckan_ids_by_dataset(df_ckan, erddap_url):
+    """{dataset_id: ckan_id} for one server; None when the catalogue is unknown.
+
+    An empty catalogue counts as unknown: trusting it would re-harvest every
+    linked dataset.
+    """
+    if df_ckan is None or df_ckan.empty:
+        return None
+    rows = df_ckan[df_ckan["erddap_url"].map(erddap_join_key) == erddap_join_key(erddap_url)]
+    return dict(zip(rows["dataset_id"], rows["ckan_id"], strict=True))
 
 
 def unescape_ascii_list(values):
@@ -92,6 +116,59 @@ def remove_newlines(s):
     s = s.replace("\\n", "")
     s = s.replace("\\r", "")
     return s
+
+
+# Owners' CKAN titles are French; these names match the cited organizations.
+CKAN_OWNER_NAMES = {
+    "slgo": "St. Lawrence Global Observatory (SLGO)",
+    "cioos-pacific": "CIOOS Pacific",
+    "cioos-atlantic": "CIOOS Atlantic",
+    "amundsen-science": "Amundsen Science",
+    "datastream": "DataStream",
+    "fisheries-and-oceans-canada": "Fisheries and Oceans Canada",
+}
+
+
+def ckan_organizations(record):
+    organizations = [
+        unescape_ascii(contact.get("organisation-name"))
+        for contact in record.get("cited-responsible-party", [])
+    ]
+    return list(filter(None, set(organizations)))
+
+
+def ckan_owner(record):
+    owner = record.get("organization") or {}
+    return CKAN_OWNER_NAMES.get(owner.get("name")) or owner.get("title") or None
+
+
+# Institutes that publish into a portal through their own metadata pipeline.
+# The national harvest rewrites a record's owner to the portal but keeps
+# xml_location_url, the source ISO file. Names are as records cite them.
+CKAN_INSTITUTES = [
+    (
+        "Hakai Institute",
+        "CIOOS Pacific",
+        re.compile(r"https?://metadata-generator-proxy\.server\.hakai\.app/metadata/hakai/"),
+    ),
+    ("Ocean Networks Canada Society", "CIOOS Pacific", re.compile(r"https?://[^/]*oceannetworks\.ca/")),
+]
+
+
+def ckan_sources(record):
+    """The portal's institute that published the record, or else the portal
+    itself plus any of its institutes the record cites (e.g. a Hakai record
+    entered through the CIOOS Pacific metadata form)."""
+    owner = ckan_owner(record)
+    if not owner:
+        return []
+    institutes = [(name, pattern) for name, portal, pattern in CKAN_INSTITUTES if portal == owner]
+    url = record.get("xml_location_url") or ""
+    for name, pattern in institutes:
+        if pattern.match(url):
+            return [name]
+    cited = set(ckan_organizations(record))
+    return [owner] + [name for name, _ in institutes if name in cited]
 
 
 @task(task_run_name="fetch-ckan-metadata")
@@ -137,12 +214,7 @@ def get_ckan_records(dataset_ids, limit=None, cache=False):
             if v:
                 ckan_record_text[k] = remove_newlines(unescape_ascii(v))
 
-        organizations = []
-
-        for contact in record_full.get("cited-responsible-party", []):
-            organizations += [unescape_ascii(contact.get("organisation-name"))]
-
-        organizations = list(filter(None, set(organizations)))
+        organizations = ckan_organizations(record_full)
         metadata = from_ckan(record_full)
 
         for erddap_host, dataset_id, is_subset in links:
@@ -155,6 +227,8 @@ def get_ckan_records(dataset_ids, limit=None, cache=False):
                     ckan_record_text,
                     is_subset,
                     metadata,
+                    ckan_owner(record_full),
+                    ckan_sources(record_full),
                 ],
             )
 
@@ -167,6 +241,8 @@ def get_ckan_records(dataset_ids, limit=None, cache=False):
         "title_fr": [x[4]["title_fr"] for x in out],
         "is_subset": [x[5] for x in out],
         "ckan_metadata": [x[6] for x in out],
+        "ckan_owner": [x[7] for x in out],
+        "ckan_sources": [x[8] for x in out],
     }
 
     df = pd.DataFrame(line)

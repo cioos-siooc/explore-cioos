@@ -1,6 +1,6 @@
 import * as React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { renderWithProviders } from "../../test/renderWithProviders.jsx";
@@ -15,6 +15,20 @@ vi.mock("../Map/Map.jsx", () => ({
 }));
 
 import AppShell from "./AppShell.jsx";
+import { useMapState } from "../../state/map/MapStateProvider.jsx";
+import { useFilters } from "../../state/filters/FilterProvider.jsx";
+
+let latestMap;
+function MapStateProbe() {
+  latestMap = useMapState();
+  return null;
+}
+
+let latestFilters;
+function FiltersProbe() {
+  latestFilters = useFilters();
+  return null;
+}
 
 describe("AppShell (composition)", () => {
   beforeEach(() => {
@@ -34,6 +48,8 @@ describe("AppShell (composition)", () => {
   });
 
   it("states the selection count inside the Download button, not beside it", async () => {
+    // A returning visitor: the intro's modal would hide the page behind it.
+    window.localStorage.setItem("cde.introSeen", "true");
     renderWithProviders(<AppShell />, { providers: "app" });
     const footer = await screen.findByTestId("sidebar-footer");
     const button = screen.getByRole("button", { name: /Download/ });
@@ -108,17 +124,55 @@ describe("AppShell (composition)", () => {
     window.localStorage.setItem("cde.introSeen", "true");
     renderWithProviders(<AppShell />, {
       providers: "app",
-      url: `/?dataset=${pointQueryFixture[0].dataset_id}&search=no-title-matches-this`,
+      url: `/?dataset=${pointQueryFixture[0].dataset_id}`,
     });
+    await screen.findByTestId("sidebar-back", {}, { timeout: 3000 });
+    // The keyed /pointQuery fixture for this search leaves the dataset out.
+    await user.keyboard("{Control>}k{/Control}");
+    await user.type(
+      await screen.findByTestId("filter-search-input"),
+      "temperature",
+    );
+    await user.click(
+      await screen.findByRole("option", {
+        name: /Titles matching “temperature”/,
+      }),
+    );
     await screen.findByText(
       "This dataset doesn't match your current filters.",
       {},
       { timeout: 3000 },
     );
-    await user.click(screen.getByRole("button", { name: "Back to results" }));
+    // The palette stays open for more picks; the page is behind its backdrop.
+    await user.keyboard("{Escape}{Escape}");
+    await user.click(
+      await screen.findByRole("button", { name: "Back to results" }),
+    );
     await waitFor(() =>
       expect(screen.queryByTestId("sidebar-back")).toBeNull(),
     );
+  });
+
+  it("the Datasets button opens the list with focus on its first card", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem("cde.introSeen", "true");
+    renderWithProviders(<AppShell />, { providers: "app" });
+    await user.click(await screen.findByTestId("topbar-datasets-button"));
+    await waitFor(
+      () =>
+        expect(
+          screen
+            .getAllByTestId("dataset-card")[0]
+            .querySelector("button.datasetCardTitle"),
+        ).toHaveFocus(),
+      { timeout: 3000 },
+    );
+    await user.keyboard("{ArrowDown}");
+    expect(
+      screen
+        .getAllByTestId("dataset-card")[1]
+        .querySelector("button.datasetCardTitle"),
+    ).toHaveFocus();
   });
 
   it("comes back from a dataset page to the same page of the list", async () => {
@@ -127,7 +181,13 @@ describe("AppShell (composition)", () => {
     renderWithProviders(<AppShell />, { providers: "app" });
     await user.click(await screen.findByTestId("topbar-datasets-button"));
     await screen.findAllByTestId("dataset-card", {}, { timeout: 3000 });
-    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(
+      await screen.findByRole(
+        "button",
+        { name: "Next page" },
+        { timeout: 3000 },
+      ),
+    );
     const firstTitle = () =>
       screen
         .getAllByTestId("dataset-card")[0]
@@ -142,6 +202,32 @@ describe("AppShell (composition)", () => {
     expect(firstTitle()).toBe(pageTwoTitle);
   });
 
+  it("swaps the list for placeholders until results answer an edited filter", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem("cde.introSeen", "true");
+    renderWithProviders(
+      <>
+        <AppShell />
+        <FiltersProbe />
+      </>,
+      { providers: "app" },
+    );
+    await user.click(await screen.findByTestId("topbar-datasets-button"));
+    const list = (await screen.findAllByTestId("dataset-card"))[0].closest(
+      ".datasetsPanelList",
+    );
+    await waitFor(() => expect(list).toBeVisible());
+
+    act(() => latestFilters.setStartDepth(10));
+    expect(list).not.toBeVisible();
+    expect(
+      screen.getByTestId("datasets-panel").querySelector(".cioosSpinner"),
+    ).toBeInTheDocument();
+
+    await waitFor(() => expect(list).toBeVisible(), { timeout: 3000 });
+    expect(screen.queryByTestId("skeleton")).toBeNull();
+  });
+
   describe("a minimized dataset page", () => {
     // Regression: the Datasets button dropped the minimized dataset on the
     // way to the list, leaving no way back to its page.
@@ -149,10 +235,13 @@ describe("AppShell (composition)", () => {
       const user = userEvent.setup();
       window.localStorage.setItem("cde.introSeen", "true");
       const row = pointQueryFixture[0];
-      renderWithProviders(<AppShell />, {
-        providers: "app",
-        url: `/?dataset=${row.dataset_id}`,
-      });
+      renderWithProviders(
+        <>
+          <AppShell />
+          <MapStateProbe />
+        </>,
+        { providers: "app", url: `/?dataset=${row.dataset_id}` },
+      );
       await screen.findByTestId("sidebar-back", {}, { timeout: 3000 });
       await user.click(screen.getByTestId("sidebar-collapse"));
       const card = await screen.findByTestId("dataset-map-card");
@@ -182,6 +271,15 @@ describe("AppShell (composition)", () => {
       expect(screen.queryByTestId("dataset-map-card")).toBeNull();
     });
 
+    // Regression: a map click parked the card off screen for the "what's
+    // here" card, which never opens while a dataset is, leaving neither.
+    it("stays on screen after a map click", async () => {
+      const { card } = await minimize();
+      act(() => latestMap.setFeatureQuery({ nonce: 1, lngLat: [0, 0] }));
+      expect(card).toBeVisible();
+      expect(card).not.toHaveClass("parked");
+    });
+
     it("sits in the corner, clear of the top bar, in place of the quick filters", async () => {
       const { card } = await minimize();
       expect(card).toHaveClass("corner");
@@ -194,6 +292,26 @@ describe("AppShell (composition)", () => {
       const { card } = await minimize();
       expect(card).not.toHaveClass("corner");
       expect(screen.getByTestId("top-bar")).toContainElement(card);
+    });
+
+    it("is where a phone opens a dataset, the page one tap away", async () => {
+      setViewportWidth(MOBILE_WIDTH);
+      window.localStorage.setItem("cde.introSeen", "true");
+      const row = pointQueryFixture[0];
+      renderWithProviders(<AppShell />, {
+        providers: "app",
+        url: `/?dataset=${row.dataset_id}`,
+      });
+      const card = await screen.findByTestId(
+        "dataset-map-card",
+        {},
+        { timeout: 3000 },
+      );
+      expect(card).toHaveAccessibleName(row.title);
+      expect(screen.getByTestId("sidebar-datasets")).toHaveAttribute(
+        "data-expanded",
+        "false",
+      );
     });
 
     it("is left for good from the card's close button", async () => {
@@ -256,6 +374,32 @@ describe("AppShell (composition)", () => {
     });
   });
 
+  it("names the API's error message when it rejects a catalog request", async () => {
+    installMockFetch();
+    const realFetch = global.fetch;
+    global.fetch = (input, init) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.includes("/datasets")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ error: 'column "title" does not exist' }),
+            { status: 500 },
+          ),
+        );
+      }
+      return realFetch(input, init);
+    };
+    renderWithProviders(<AppShell />, { providers: "app" });
+    expect(
+      await screen.findByText(
+        "The data service rejected the request, so filters and datasets could not be loaded.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('column "title" does not exist'),
+    ).toBeInTheDocument();
+  });
+
   it("shows the API error banner and a load-failed list when /pointQuery fails", async () => {
     installMockFetch();
     const realFetch = global.fetch;
@@ -275,5 +419,78 @@ describe("AppShell (composition)", () => {
     expect(
       screen.queryByText("No datasets match your search."),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("AppShell deployment notices", () => {
+  const notice = { id: "beta", en: "This is a beta version.", fr: "Bêta." };
+
+  let served;
+  function serveNotices(notices) {
+    served = 0;
+    installMockFetch();
+    const realFetch = global.fetch;
+    global.fetch = (input, init) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.endsWith("/notices.json")) {
+        served += 1;
+        return Promise.resolve(Response.json(notices));
+      }
+      return realFetch(input, init);
+    };
+  }
+
+  it("shows the notice in the About window, not as a toast over it", async () => {
+    serveNotices([notice]);
+    renderWithProviders(<AppShell />, { providers: "app" });
+    expect(
+      await screen.findByText(notice.en, { selector: ".introNotices p" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("notice-toast")).not.toBeInTheDocument();
+  });
+
+  it("toasts a returning visitor and remembers when it is closed", async () => {
+    const user = userEvent.setup();
+    serveNotices([notice]);
+    window.localStorage.setItem("cde.introSeen", "true");
+    const { unmount } = renderWithProviders(<AppShell />, {
+      providers: "app",
+    });
+    const toast = await screen.findByTestId("notice-toast");
+    expect(toast).toHaveTextContent(notice.en);
+
+    await user.click(screen.getByRole("button", { name: "Close notice" }));
+    expect(screen.queryByTestId("notice-toast")).not.toBeInTheDocument();
+    expect(
+      JSON.parse(window.localStorage.getItem("cde.dismissedNotices")),
+    ).toEqual(["beta"]);
+
+    unmount();
+    renderWithProviders(<AppShell />, { providers: "app" });
+    await waitFor(() => expect(served).toBe(2));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(screen.queryByTestId("notice-toast")).not.toBeInTheDocument();
+  });
+
+  it("brings an everyVisit notice back on the next page load", async () => {
+    const user = userEvent.setup();
+    serveNotices([{ ...notice, everyVisit: true }]);
+    window.localStorage.setItem("cde.introSeen", "true");
+    const { unmount } = renderWithProviders(<AppShell />, {
+      providers: "app",
+    });
+    await screen.findByTestId("notice-toast");
+
+    await user.click(screen.getByRole("button", { name: "Close notice" }));
+    expect(screen.queryByTestId("notice-toast")).not.toBeInTheDocument();
+    expect(
+      JSON.parse(window.localStorage.getItem("cde.dismissedNotices") ?? "[]"),
+    ).toEqual([]);
+
+    unmount();
+    renderWithProviders(<AppShell />, { providers: "app" });
+    expect(await screen.findByTestId("notice-toast")).toHaveTextContent(
+      notice.en,
+    );
   });
 });

@@ -11,8 +11,27 @@
   gap: var(--top-bar-gap);
   max-width: calc(100vw - 24px);
   pointer-events: none;
+  transition: transform 0.32s cubic-bezier(0.22, 0.8, 0.3, 1);
 
   --top-bar-gap: 10px;
+}
+
+/* Beside the open datasets column, moved right only as far as clears it:
+   overhanging, it would push the whole column down under it (see
+   measureTopBarSpace). 24px is the column's inset plus a gap. Below 1000px
+   the bar no longer fits beside it. */
+@media (min-width: 1000px) {
+  .topBar.besideSidebar {
+    transform: translateX(
+      max(-50%, calc(var(--cioos-sidebar-width) + 24px - 50vw))
+    );
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topBar {
+    transition: none;
+  }
 }
 
 /* The brand card is what the rows below slide out from under. */
@@ -166,7 +185,7 @@
   background-color: rgb(82 167 155 / 14%);
   font: inherit;
   font-weight: 600;
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
   cursor: pointer;
   transition:
     background-color var(--cioos-transition-fast),
@@ -199,15 +218,13 @@
   border-left: 1px solid rgb(82 167 155 / 32%);
 }
 
+/* The end segments match the row's corners so their inset outlines follow
+   the curve. */
 .topBarActions > .topBarButton:first-child {
   border-left: none;
-
-  /* .active promotes the button to its own compositing layer, whose paint
-     doesn't reliably clip to the ancestor's rounded corner. */
   border-bottom-left-radius: var(--cioos-radius-lg);
 }
 
-/* Same cross-layer clipping reason as above. */
 .topBarActions > .topBarButton:last-child {
   border-bottom-right-radius: var(--cioos-radius-lg);
 }
@@ -228,30 +245,27 @@
 }
 
 .topBarButton.applied svg {
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
 }
 
-/* Two adjacent active segments would read as one block, so each gets a ring
-   on the shared 3D shadow, raised above the row so neither a neighbour nor
-   the row's overflow:hidden cuts it. */
 .topBar .topBarActions .topBarButton.active {
-  position: relative;
-  z-index: 1;
   background-color: var(--cioos-primary);
   color: var(--cioos-on-primary);
-  transform: var(--cioos-perspective);
-  box-shadow:
-    inset 0 0 0 1px rgb(255 255 255 / 55%),
-    var(--cioos-shadow-3d-sm);
+
+  /* Inset so the row's overflow:hidden can't clip it; also keeps two adjacent
+     active segments from reading as one block. */
+  box-shadow: inset 0 0 0 3px var(--cioos-primary-800);
 }
 
 .topBarButton.active svg {
   color: var(--cioos-on-primary);
 }
 
+/* Inset, as in the filter search options: the row's overflow:hidden clips an
+   outer ring. */
 .topBar .topBarActions .topBarButton:focus-visible {
   outline: none;
-  box-shadow: var(--cioos-focus);
+  box-shadow: inset 0 0 0 3px var(--cioos-primary);
 }
 
 /* Container plus two real buttons, since browsers refuse a button nested in
@@ -293,6 +307,7 @@
   flex: 0 0 auto;
   padding: 4px 10px 4px 6px;
   border-left: 1px solid rgb(82 167 155 / 32%);
+  border-bottom-right-radius: var(--cioos-radius-lg);
 }
 
 .topBarButton.active .topBarFiltersToggle {
@@ -302,8 +317,7 @@
 .topBarFiltersOpen:focus-visible,
 .topBarFiltersToggle:focus-visible {
   outline: none;
-  box-shadow: var(--cioos-focus);
-  border-radius: var(--cioos-radius-sm);
+  box-shadow: inset 0 0 0 3px var(--cioos-primary);
 }
 
 /* Tally: "123/150 datasets" between the brand lockup and the tab strip. */
@@ -326,7 +340,7 @@
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: 0.01em;
-  color: var(--cioos-ink-60);
+  color: var(--cioos-ink-80);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   transition: opacity var(--cioos-transition-fast);
@@ -355,13 +369,20 @@
 .topBarCount {
   display: inline-flex;
   align-items: center;
-  padding: 1px 8px;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 1.8em;
+  height: 1.8em;
+  padding: 0 0.55em;
   border-radius: var(--cioos-radius-pill);
   background-color: var(--cioos-primary);
   color: var(--cioos-on-primary);
   font-size: var(--cioos-font-size-xs);
   font-weight: 700;
-  line-height: 1.6;
+  line-height: 1;
+
+  /* Digits have no descenders; without the trim they sit above centre. */
+  text-box: trim-both cap alphabetic;
   white-space: nowrap;
 }
 
@@ -387,29 +408,15 @@
     --top-bar-gap: 6px;
   }
 
+  /* minmax(0, …): an auto column grows to its content, which let the one-line
+     chip row widen past the screen instead of scrolling. */
   .topBarRow {
+    grid-template-columns: minmax(0, 1fr);
     justify-items: stretch;
   }
 
   .topBarRowInner {
     align-items: stretch;
-  }
-
-  /* One line that scrolls sideways: every wrapped line here is map lost. */
-  .activeFiltersPanel {
-    width: 100%;
-    padding: 2px 8px;
-    flex-wrap: nowrap;
-    justify-content: flex-start;
-    overflow-x: auto;
-    scrollbar-width: thin;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .activeFiltersPanel .activeFilterGroup {
-    flex: 0 0 auto;
-    flex-wrap: nowrap;
-    max-width: none;
   }
 
   /* Square corners, and no 1px side bleed, which would push the strip 2px
@@ -420,7 +427,8 @@
 
   .topBarActions,
   .topBarActions > .topBarButton:first-child,
-  .topBarActions > .topBarButton:last-child {
+  .topBarActions > .topBarButton:last-child,
+  .topBarFiltersToggle {
     border-radius: 0;
   }
 
@@ -438,6 +446,21 @@
   .topBarButton svg {
     width: 15px;
     height: 15px;
+  }
+
+  /* The badge and the chevron share the narrowest of the three segments; at
+     desktop spacing the badge ran under the chevron. */
+  .topBarFiltersOpen {
+    gap: 4px;
+    padding: 2px 4px 2px 6px;
+  }
+
+  .topBarFiltersToggle {
+    padding: 2px 6px 2px 4px;
+  }
+
+  .topBarCount {
+    padding: 0 5px;
   }
 
   /* The tally tucks under the wordmark into space that was otherwise empty;
@@ -602,6 +625,62 @@
   text-decoration: underline;
 }
 
+/* The tag group and its list are react-aria's; the chips stay items of the
+   filter's own row. */
+.activeFilterTags,
+.activeFilterTagList {
+  display: contents;
+}
+
+/* "or" / "and" between values, and "and" between groups: the logic the
+   list follows, written out. A clickable one flips the group's match-all. */
+.activeFilterConnectorItem {
+  display: inline-flex;
+}
+
+.activeFilterConnector {
+  font: inherit;
+  font-size: var(--cioos-font-size-2xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--cioos-ink-60);
+  padding: 1px 4px;
+  border: 1px solid transparent;
+  border-radius: var(--cioos-radius-pill);
+  background: transparent;
+  line-height: 1.4;
+}
+
+.activeFilterConnector.between {
+  color: var(--cioos-ink-80);
+}
+
+.activeFilterConnector.toggle {
+  border-style: dashed;
+  border-color: var(--cioos-primary);
+  color: var(--cioos-primary-700);
+  background-color: var(--cioos-white);
+  cursor: pointer;
+}
+
+.activeFilterConnector.toggle.all {
+  border-style: solid;
+  background-color: var(--cioos-primary);
+  color: var(--cioos-on-primary);
+}
+
+.activeFilterConnector.toggle:hover {
+  background-color: var(--cioos-primary-700);
+  border-color: var(--cioos-primary-700);
+  color: var(--cioos-white);
+}
+
+.activeFilterConnector.toggle[data-focus-visible] {
+  outline: none;
+  box-shadow: var(--cioos-focus);
+}
+
 .activeFilterItem {
   display: inline-flex;
   align-items: center;
@@ -614,12 +693,28 @@
   font-size: var(--cioos-font-size-sm);
   font-weight: 600;
   color: var(--cioos-ink);
+  cursor: pointer;
+}
+
+.activeFilterItem[data-focus-visible] {
+  outline: none;
+  box-shadow: var(--cioos-focus);
 }
 
 .activeFilterItemLabel {
+  min-width: 0;
+  background: transparent;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.activeFilterItem[data-hovered] .activeFilterItemLabel {
+  text-decoration: underline;
 }
 
 .activeFilterItemRemove {
@@ -640,7 +735,7 @@
     color var(--cioos-transition-fast);
 }
 
-.activeFilterItemRemove:hover {
+.activeFilterItemRemove[data-hovered] {
   background-color: var(--cioos-primary);
   color: var(--cioos-on-primary);
 }
@@ -661,7 +756,7 @@
   color: var(--cioos-error-700);
 }
 
-.activeFilterItem.excluded .activeFilterItemRemove:hover {
+.activeFilterItem.excluded .activeFilterItemRemove[data-hovered] {
   background-color: var(--cioos-error);
 }
 
@@ -691,4 +786,55 @@
 .activeFilterMoreButton:focus-visible {
   outline: none;
   box-shadow: var(--cioos-focus);
+}
+
+/* Mobile chips, after the rules they override. They hang under the full-width
+   header, so they take its width too — on one line that scrolls sideways,
+   since every wrapped line here was a line of map lost — and a size down, as
+   the header's own tabs are. */
+@media (max-width: 700px), (max-height: 500px) {
+  .activeFiltersPanel {
+    width: 100%;
+    max-width: none;
+    padding: 2px 8px;
+    gap: 6px;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .activeFilterGroup {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    max-width: none;
+    gap: 3px;
+  }
+
+  .activeFilterGroupLabel,
+  .activeFilterItem,
+  .activeFilterMoreButton {
+    font-size: var(--cioos-font-size-xs);
+  }
+
+  .activeFilterGroupLabel {
+    gap: 4px;
+    padding: 1px 8px 1px 2px;
+  }
+
+  .activeFilterItem {
+    max-width: 140px;
+    padding: 1px 1px 1px 7px;
+  }
+
+  .activeFilterGroupBubble {
+    padding: 1px;
+  }
+
+  .activeFilterGroupRemove,
+  .activeFilterItemRemove {
+    width: 16px;
+    height: 16px;
+  }
 }

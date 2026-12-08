@@ -5,6 +5,7 @@ import pandas as pd
 import requests
 from requests.exceptions import HTTPError
 
+from cde_harvester.core.errors import EmptyVariableError
 from cde_harvester.core.harvest_warnings import (
     UNKNOWN_PLATFORM_VOCABULARY,
     HarvestWarnings,
@@ -12,7 +13,11 @@ from cde_harvester.core.harvest_warnings import (
 from cde_harvester.core.observability import run_logger
 from cde_harvester.core.record_metadata import from_erddap_globals
 from cde_harvester.core.variables import extract_variables
-from cde_harvester.sources.erddap.platform_vocab import platforms_nerc_ioos
+from cde_harvester.sources.erddap.platform_vocab import (
+    PLATFORM_CATEGORIES,
+    platform_category,
+    platforms_nerc_ioos,
+)
 from cde_harvester.utils import (
     eov_standard_name,
     eov_to_standard_name,
@@ -65,7 +70,10 @@ class Dataset:
         # Recorded in harvest_attempts so an ERDDAP admin can reproduce a failure.
         self.queried_urls = []
         self.warnings = HarvestWarnings(self.logger)
+        # Why extract_features() came back empty, for the NO_PROFILES_FOUND attempt.
+        self.no_features_reason = None
         self.cdm_data_type = ""
+        self.cdm_altitude_proxy = None
         self.globals = {}
         self.platform = "unknown"
         self.df_variables = None
@@ -109,7 +117,9 @@ class Dataset:
                 "erddap_url": [self.erddap_url],
                 "dataset_id": [self.id],
                 "cdm_data_type": [self.cdm_data_type],
+                "cdm_altitude_proxy": [self.cdm_altitude_proxy],
                 "platform": [self.platform],
+                "platform_category": [platform_category(self.platform)],
                 "eovs": [self.eovs],
                 "organizations": [self.organizations],
                 "n_profiles": [len(self.profile_ids)],
@@ -176,6 +186,10 @@ class Dataset:
 
         return df_min_max
 
+    def has_values(self, variable):
+        url = variable + requests.utils.quote(f'&orderByMinMax("{variable}")')
+        return not self.dataset_tabledap_query(url).empty
+
     def get_profile_ids(self, collapse_time_profile_ids=False):
         df_variables = self.df_variables
 
@@ -202,7 +216,34 @@ class Dataset:
         self.profile_variable_list = profile_variable_list
 
         if not profile_variables:
+            self.no_features_reason = (
+                "No variable has a cf_role attribute (profile_id, timeseries_id "
+                f"or trajectory_id), which a {self.cdm_data_type} dataset needs "
+                "to tell its features apart"
+            )
             return []
+
+        if profile_variables.get("timeseries_id") == "time":
+            # distinct() of it lists every timestamp; on salishsea's 1-minute
+            # ubcONCTWDP1mV18-01 that ran 24 min, then ERDDAP kept computing it
+            # and 408'd every later request for 1.7 h.
+            self.no_features_reason = (
+                "cf_role=timeseries_id is on time, which makes every record its "
+                "own station; set it on a station id variable"
+            )
+            return pd.DataFrame()
+
+        if (
+            len(profile_variable_list) == 1
+            and df_variables.loc[profile_variable_list[0], "type"] == "byte"
+        ):
+            # The IOOS/NCEI templates' scalar `platform` container: it holds no
+            # data, the dataset IS that one platform. Its distinct() and the
+            # orderByMinMax fallback below each scan the whole dataset to learn
+            # nothing (seagull-erddap: ~80s apiece); tabledap_features takes the
+            # single feature's time and lat/lon ranges from metadata instead.
+            self.profile_ids = pd.DataFrame({profile_variable_list[0]: [float("nan")]})
+            return self.profile_ids
 
         # distinct() of the ids alone measured ~0.2s on every ONC and
         # cioospacific dataset tried; an orderByMinMax over time scans every
@@ -230,7 +271,11 @@ class Dataset:
             ).reset_index()
 
         if profile_ids.empty:
-            return profile_ids
+            raise EmptyVariableError(
+                f"distinct() of the cf_role variable(s) {', '.join(profile_variable_list)} "
+                "returned no rows: the dataset has no data, or those variables are "
+                "never filled"
+            )
 
         self.profile_ids = profile_ids.drop_duplicates(profile_variable_list)
         return profile_ids
@@ -282,7 +327,8 @@ class Dataset:
 
         if skip_full_count and not df_count.empty:
             count = df_count[["time"]].time[0]
-            extrapolated_count = (int(count) / extraplolation_days) * days_in_dataset
+            # Rounded: pandas 3 refuses a float into the int count column.
+            extrapolated_count = round(int(count) / extraplolation_days * days_in_dataset)
 
             df_count.loc[0, "time"] = extrapolated_count
 
@@ -323,26 +369,18 @@ class Dataset:
 
         if "ioos" in platform_vocabulary:
             try:
-                l06_platform_label = platforms_nerc_ioos.query(
+                return platforms_nerc_ioos.query(
                     f"ioos_label=='{platform}'"
-                )["category"].item()
-
-                return l06_platform_label
+                )["l06_label"].item()
 
             except ValueError:
                 self.logger.error("Found unsupported IOOS platform: %s", platform)
 
         if "L06" in platform_vocabulary:
-            platforms_nerc_ioos_no_duplicates = platforms_nerc_ioos.drop_duplicates(
-                subset=["l06_label"]
-            )
-
-            if platform.lower() in list(platforms_nerc_ioos["l06_label"]):
-                return platforms_nerc_ioos_no_duplicates.query(
-                    f"l06_label=='{platform.lower()}'"
-                )["category"].item()
-            else:
-                self.logger.error("Found unsupported L06 platform: %s", platform)
+            l06_labels = {label.lower(): label for label in PLATFORM_CATEGORIES}
+            if platform.lower() in l06_labels:
+                return l06_labels[platform.lower()]
+            self.logger.error("Found unsupported L06 platform: %s", platform)
 
         self.warnings.add(
             UNKNOWN_PLATFORM_VOCABULARY,
@@ -400,15 +438,21 @@ class Dataset:
         self.cdm_data_type = globals_dict.get(
             "cdm_data_type", "Grid" if self.data_structure == "grid" else ""
         )
+        self.cdm_altitude_proxy = globals_dict.get("cdm_altitude_proxy") or None  # not fillna's ""
         self.globals = globals_dict
 
         if "standard_name" not in df_variables:
             df_variables["standard_name"] = None
+        if "cf_role" not in df_variables:
+            df_variables["cf_role"] = ""
         df_variables.set_index("name", drop=False, inplace=True)
         self.df_variables = df_variables
         # Every column, coordinates and cf_role variables included: the preview
         # needs those to choose a shared axis and to exclude them from panels.
         self.table_variables = extract_variables(df_variables)
+        eov_variables = self.get_eov_variables()
+        for variable in self.table_variables:
+            variable["eovs"] = list(eov_variables.get(variable["name"], []))
         self.eovs = self.get_eovs()
 
         # https://wiki.esipfed.org/Attribute_Convention_for_Data_Discovery_1-3

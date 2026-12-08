@@ -1,9 +1,20 @@
 require("dotenv").config({ quiet: true });
 const express = require("express");
-const axios = require("axios");
-const { RESP_TYPES } = require("redis");
-const { ensureConnected, markDown, withTimeout } = require("../utils/redis");
+const sharp = require("sharp");
+const {
+  createTileCache,
+  sendTile,
+  sendFallbackTile,
+} = require("../utils/tileCache");
 const { pipeline } = require("../utils/routePipeline");
+const {
+  NONNA_10,
+  WEB_MERCATOR_HALF,
+  fetchElevations,
+  isSounding,
+  wcsUrl,
+} = require("../utils/nonnaWcs");
+const { waterMask } = require("../utils/waterMask");
 
 const router = express.Router();
 
@@ -11,145 +22,128 @@ const router = express.Router();
  * NONNA's gateway allowlists request origins exactly and 403s every other
  * Origin, including the CORS preflight. MapLibre always sends an Origin
  * (crossOrigin = 'anonymous', required for WebGL textures), while a
- * server-side request sends none and succeeds. If CHS ever allowlists
- * explore.cioos.ca, this route can be deleted.
+ * server-side request sends none and succeeds.
+ *
+ * Its WMTS tiles have CHS's colour ramp baked in and WMS refuses SLD_BODY, so
+ * the raw float depths come from WCS instead (utils/nonnaWcs.js) and are
+ * re-encoded as Terrarium DEM tiles: the browser colours (color-relief) and
+ * shades (hillshade) them.
+ *
+ * NONNA carries soundings on land too (drying heights, stray cells); those
+ * pixels are cleared against OSM's water polygons (utils/waterMask.js) so the
+ * imagery shows through instead of the ramp's palest colour.
  */
 
-const NONNA_WMTS =
-  "https://nonna-geoserver.data.chs-shc.ca/geoserver/gwc/service/wmts";
-
-// Allowlisted so this cannot be used to bounce arbitrary requests off the API.
-const LAYERS = {
-  10: "nonna:NONNA 10",
-  100: "nonna:NONNA 100",
-};
-
-// Its tile indices are ordinary XYZ (top-left origin), so {z}/{x}/{y} maps
-// straight onto tilematrix/tilecol/tilerow.
-const TILE_MATRIX_SET = "EPSG:900913";
+const TILE_SIZE = 256;
 
 const MAX_ZOOM = 21;
-const UPSTREAM_TIMEOUT_MS = 15000;
-
-// Served when upstream errors, so the map stays clean. A full 256x256 rather
-// than 1x1 so MapLibre's texture upload needs no rescale.
-const TRANSPARENT_PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAYAAABccqhmAAABFUlEQVR42u3BMQEAAADCoPVP7WsIoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAeAMBPAAB2ClDBAAAAABJRU5ErkJggg==",
-  "base64",
-);
 
 const BROWSER_MAX_AGE_S = 604800;
-// One upstream blip must not blank the layer for a week.
-const ERROR_MAX_AGE_S = 60;
 
-/*
- * An in-process map (L1) in front of redis (L2). L2 is redis directly rather
- * than utils/cache, whose apicache adapter String()s values and mangles PNG
- * bytes; node-redis must also be told to return Buffers (the type mapping in
- * ensureRedis) or it corrupts them the same way. The v4 idiom
- * `commandOptions({ returnBuffers: true })` no longer exists in v5 and would
- * fail silently.
- *
- * L1: tiles run ~5-40 KB, so the 3000 default is ~120 MB at worst.
- */
-const TILE_CACHE_MAX =
-  Number(process.env.NONNA_TILE_CACHE_MAX) > 0
-    ? Number(process.env.NONNA_TILE_CACHE_MAX)
-    : 3000;
-const TILE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const tileCache = new Map();
+// Tiles run ~5-60 KB, so the 3000 default is ~180 MB at worst. CHS
+// republishes NONNA on a slow cycle, so a month in redis is safe. Its own
+// namespace so older tiles in redis (colour, then unmasked DEM) are never served.
+const tileCache = createTileCache("nonna-dem-water", {
+  l1Max:
+    Number(process.env.NONNA_TILE_CACHE_MAX) > 0
+      ? Number(process.env.NONNA_TILE_CACHE_MAX)
+      : 3000,
+  redisTtlS: 30 * 24 * 60 * 60,
+});
 
-function cacheGet(key) {
-  const hit = tileCache.get(key);
-  if (!hit) return null;
-  if (Date.now() > hit.expires) {
-    tileCache.delete(key);
-    return null;
-  }
-  // Re-insert so Map's insertion order doubles as LRU recency.
-  tileCache.delete(key);
-  tileCache.set(key, hit);
-  return hit.body;
+function tileSubsets(z, x, y) {
+  const size = (2 * WEB_MERCATOR_HALF) / 2 ** z;
+  const minX = x * size - WEB_MERCATOR_HALF;
+  const maxY = WEB_MERCATOR_HALF - y * size;
+  return [`X(${minX},${minX + size})`, `Y(${maxY - size},${maxY})`];
 }
 
-function cacheSet(key, body) {
-  if (tileCache.size >= TILE_CACHE_MAX) {
-    const oldest = tileCache.keys().next().value;
-    tileCache.delete(oldest);
-  }
-  tileCache.set(key, { body, expires: Date.now() + TILE_CACHE_TTL_MS });
+// Terrarium: elevation = R*256 + G + B/256 - 32768. Nodata goes out as
+// (0,0,0,0), which decodes to -32768, the bottom of color-relief's ramp.
+function encodeTerrarium(elevations) {
+  const rgba = Buffer.alloc(elevations.length * 4);
+  elevations.forEach((v, i) => {
+    if (!isSounding(v)) return;
+    const shifted = v + 32768;
+    rgba[i * 4] = Math.floor(shifted / 256);
+    rgba[i * 4 + 1] = Math.floor(shifted) % 256;
+    rgba[i * 4 + 2] = Math.floor((shifted % 1) * 256);
+    rgba[i * 4 + 3] = 255;
+  });
+  return sharp(rgba, {
+    raw: { width: TILE_SIZE, height: TILE_SIZE, channels: 4 },
+  })
+    .png()
+    .toBuffer();
 }
 
-// CHS republishes NONNA on a slow cycle, so a month is safe.
-const REDIS_TTL_S = 30 * 24 * 60 * 60;
-const redisKey = (key) => `nonna:tile:${key}`;
+// NONNA 10 has one-pixel no-data rows and columns inside its own coverage,
+// which the hillshade would draw as trenches; a gap pixel this close to
+// soundings takes their mean instead.
+const SEAM_FILL_PX = 3;
 
-// The tile cache is an optimisation and must fail fast rather than hang the
-// bathymetry layer.
-const REDIS_OP_TIMEOUT_MS = 1000;
-
-async function ensureRedis() {
-  const client = await ensureConnected();
-  if (!client) return null;
-  return client.withTypeMapping({ [RESP_TYPES.BLOB_STRING]: Buffer });
+function fillSeams(layer) {
+  return layer.map((v, i) => {
+    if (isSounding(v)) return v;
+    const row = Math.floor(i / TILE_SIZE);
+    const col = i % TILE_SIZE;
+    let sum = 0;
+    let n = 0;
+    for (
+      let r = Math.max(0, row - SEAM_FILL_PX);
+      r <= Math.min(TILE_SIZE - 1, row + SEAM_FILL_PX);
+      r++
+    ) {
+      for (
+        let c = Math.max(0, col - SEAM_FILL_PX);
+        c <= Math.min(TILE_SIZE - 1, col + SEAM_FILL_PX);
+        c++
+      ) {
+        const neighbour = layer[r * TILE_SIZE + c];
+        if (isSounding(neighbour)) {
+          sum += neighbour;
+          n++;
+        }
+      }
+    }
+    return n ? sum / n : NaN;
+  });
 }
 
-async function redisGet(key) {
-  try {
-    const client = await ensureRedis();
-    if (!client) return null;
-    const body = await withTimeout(
-      client.get(redisKey(key)),
-      REDIS_OP_TIMEOUT_MS,
-      "redis get",
-    );
-    return Buffer.isBuffer(body) && body.length ? body : null;
-  } catch (e) {
-    markDown(`NONNA tile read failed: ${e.message}`);
-    return null;
-  }
+// Masked after the seam fill, which would otherwise spread soundings back
+// over the cleared land.
+async function waterOnly(elevations, z, x, y) {
+  if (!elevations.some(isSounding)) return elevations;
+  const water = await waterMask(z, x, y);
+  return elevations.map((v, i) => (water[i] ? v : NaN));
 }
 
-async function redisSet(key, body) {
-  try {
-    const client = await ensureRedis();
-    if (!client) return;
-    await withTimeout(
-      client.setEx(redisKey(key), REDIS_TTL_S, body),
-      REDIS_OP_TIMEOUT_MS,
-      "redis set",
-    );
-  } catch (e) {
-    markDown(`NONNA tile write failed: ${e.message}`);
-  }
-}
-
-function sendTile(res, body, maxAgeSeconds) {
-  res.setHeader("Content-Type", "image/png");
-  res.setHeader("Cache-Control", `public, max-age=${maxAgeSeconds}`);
-  res.status(200).send(body);
+// NONNA 10 alone, one WCS call a tile: NONNA 100 would only add sparsely
+// surveyed water, whose 10 m cells the downsampling skips at these zooms.
+async function renderTile(z, x, y) {
+  const elevations = await fetchElevations(
+    wcsUrl(NONNA_10.id, tileSubsets(z, x, y), {
+      scalesize: `i(${TILE_SIZE}),j(${TILE_SIZE})`,
+    }),
+  );
+  return encodeTerrarium(await waterOnly(fillSeams(elevations), z, x, y));
 }
 
 /**
  * @swagger
- * /nonna/{layer}/{z}/{x}/{y}.png:
+ * /nonna/{z}/{x}/{y}.png:
  *   get:
- *     summary: Proxy a CHS NONNA bathymetry raster tile
+ *     summary: CHS NONNA bathymetry as a Terrarium-encoded DEM tile
  *     tags: [Nonna]
  *     description: >
- *       Fetches a Canadian Hydrographic Service NONNA bathymetry tile from the
- *       CHS GeoServer and re-serves it same-origin. CHS allowlists request
- *       origins exactly and 403s everything else, including the CORS preflight,
- *       so the browser cannot load these tiles directly; a server-side request
- *       sends no Origin header and succeeds. Tiles are transparent over land and
- *       wherever CHS holds no data, so the result composites directly over
- *       satellite imagery.
+ *       Fetches Canadian Hydrographic Service NONNA 10 elevations from the CHS
+ *       GeoServer WCS, fills its one-pixel no-data seams from the soundings
+ *       around them, clears those outside OpenStreetMap water (via
+ *       OpenFreeMap), and re-encodes them as a 256 px Terrarium PNG
+ *       (elevation = R*256 + G + B/256 - 32768, metres, negative below chart
+ *       datum). Pixels without soundings, or on land, are fully transparent and decode to
+ *       -32768.
  *     parameters:
- *       - in: path
- *         name: layer
- *         required: true
- *         description: NONNA product resolution in metres.
- *         schema: { type: string, enum: ["10", "100"] }
  *       - in: path
  *         name: z
  *         required: true
@@ -164,79 +158,45 @@ function sendTile(res, body, maxAgeSeconds) {
  *         schema: { type: integer }
  *     responses:
  *       200:
- *         description: PNG tile, transparent where CHS holds no data.
+ *         description: Terrarium PNG tile.
  *         content:
  *           image/png:
  *             schema:
  *               type: string
  *               format: binary
  *       400:
- *         description: Unknown layer, or tile coordinates outside the zoom's grid.
+ *         description: Tile coordinates outside the zoom's grid.
  */
 // No apicache: this route runs its own two-tier tile cache.
 router.get(
-  "/:layer/:z/:x/:y.png",
+  "/:z/:x/:y.png",
   ...pipeline({
     filters: false,
     cacheFor: null,
     tileParams: { maxZoom: MAX_ZOOM },
   }),
   async (req, res) => {
-    const { layer, z, x, y } = req.params;
+    const z = Number(req.params.z);
+    const x = Number(req.params.x);
+    const y = Number(req.params.y);
 
-    const wmtsLayer = LAYERS[layer];
-    if (!wmtsLayer) {
-      return res.status(400).json({
-        errors: [`unknown NONNA layer '${layer}'; expected 10 or 100`],
-      });
-    }
-
-    const zoom = Number(z);
-    const col = Number(x);
-    const row = Number(y);
-
-    const key = `${layer}/${zoom}/${col}/${row}`;
-    const cached = cacheGet(key);
+    const key = `${z}/${x}/${y}`;
+    const cached = await tileCache.get(key);
     if (cached) {
-      return sendTile(res, cached, BROWSER_MAX_AGE_S);
-    }
-
-    const fromRedis = await redisGet(key);
-    if (fromRedis) {
-      cacheSet(key, fromRedis);
-      return sendTile(res, fromRedis, BROWSER_MAX_AGE_S);
+      return sendTile(res, cached, "image/png", BROWSER_MAX_AGE_S);
     }
 
     try {
-      const upstream = await axios.get(NONNA_WMTS, {
-        params: {
-          service: "WMTS",
-          version: "1.0.0",
-          request: "GetTile",
-          layer: wmtsLayer,
-          style: "",
-          tilematrixset: TILE_MATRIX_SET,
-          format: "image/png",
-          tilematrix: `${TILE_MATRIX_SET}:${zoom}`,
-          tilerow: row,
-          tilecol: col,
-        },
-        responseType: "arraybuffer",
-        timeout: UPSTREAM_TIMEOUT_MS,
-      });
-
-      const body = Buffer.from(upstream.data);
-      cacheSet(key, body);
-      // Not awaited: a slow redis must not hold up the response.
-      redisSet(key, body);
-      return sendTile(res, body, BROWSER_MAX_AGE_S);
+      const body = await renderTile(z, x, y);
+      tileCache.set(key, body);
+      return sendTile(res, body, "image/png", BROWSER_MAX_AGE_S);
     } catch (e) {
       // A 403 here means CHS changed the allowlist or the gateway rules.
       console.error(
         `NONNA tile ${key} failed:`,
         e.response ? `upstream ${e.response.status}` : e.message,
       );
-      return sendTile(res, TRANSPARENT_PNG, ERROR_MAX_AGE_S);
+      return sendFallbackTile(res);
     }
   },
 );

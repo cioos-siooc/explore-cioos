@@ -74,11 +74,22 @@ describe("FilterProvider", () => {
     await renderLoaded({ url: "/?excludePlatforms=mooring&eovsMatch=all" });
     expect(latest.platformsSelected.some((p) => p.isExcluded)).toBe(true);
 
+    act(() => latest.setEovsMatchAll(false));
     act(() => latest.resetFilters());
     await waitFor(() => {
       expect(latest.platformsSelected.some((p) => p.isExcluded)).toBe(false);
-      expect(latest.eovsMatchAll).toBe(false);
+      expect(latest.eovsMatchAll).toBe(true);
     });
+  });
+
+  it("matches every included EOV by default", async () => {
+    await renderLoaded({ url: "/?eovs=oxygen" });
+    expect(latest.eovsMatchAll).toBe(true);
+  });
+
+  it("keeps a link with several EOVs and no match param on any-match", async () => {
+    await renderLoaded({ url: "/?eovs=oxygen,salinity" });
+    expect(latest.eovsMatchAll).toBe(false);
   });
 
   it("seeds every list's exclusions and match mode from the URL, and reset clears them", async () => {
@@ -120,6 +131,17 @@ describe("FilterProvider", () => {
     expect(latest.endDepth).toBe(500);
     expect(latest.timeFilterActive).toBe(true);
     expect(latest.depthFilterActive).toBe(true);
+  });
+
+  it("selects a moved server from a link carrying its former URL", async () => {
+    await renderLoaded({
+      url: "/?erddapServers=https://cioosatlantic.ca/erddap",
+    });
+    expect(
+      latest.erddapServersSelected
+        .filter((s) => s.isSelected)
+        .map((s) => [s.url, s.title]),
+    ).toEqual([["https://erddap.cioosatlantic.ca/erddap", "CIOOS Atlantic"]]);
   });
 
   it("treats a legacy includeObis=false with no server list as every server selected", async () => {

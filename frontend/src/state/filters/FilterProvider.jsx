@@ -15,6 +15,7 @@ import fetchJson from "../fetchJson.js";
 import reportError from "../reportError.js";
 
 import platformsJSONfile from "../../platforms.json";
+import { platformCategory, platformLabels } from "../../platformVocab.js";
 // Both copied verbatim from cioos-commons/eovs/ (eov.json, categories.json).
 import eovsJSONfile from "../../eovs.json";
 import eovCategoriesJSONfile from "../../eovCategories.json";
@@ -32,16 +33,22 @@ import {
   defaultScientificNamesSelected,
   defaultObisNodesSelected,
   defaultErddapServersSelected,
+  defaultCataloguesSelected,
   defaultRealtimeOnly,
 } from "../../components/config.js";
 import {
-  capitalizeFirstLetter,
+  filterOptionLabel,
   useDebounce,
   createDataFilterQueryString,
   formatErddapServerName,
+  currentErddapUrl,
 } from "../../utilities.jsx";
 
 const FilterContext = createContext();
+
+// The API's searchIn scopes (web-api/utils/dbFilter.js).
+export const SEARCH_TITLES = "titles";
+export const SEARCH_ALL = "all";
 
 export function useFilters() {
   return useContext(FilterContext);
@@ -60,7 +67,9 @@ export const defaultQuery = {
   obisNodesSelected: defaultObisNodesSelected,
   erddapServersSelected: defaultErddapServersSelected,
   realtimeOnly: defaultRealtimeOnly,
-  eovsMatchAll: false,
+  searchText: "",
+  searchIn: SEARCH_TITLES,
+  eovsMatchAll: true,
   orgsMatchAll: false,
   scientificNamesExcluded: defaultScientificNamesSelected,
   scientificNamesMatchAll: false,
@@ -73,7 +82,7 @@ export default function FilterProvider({ children }) {
   const debouncedEovsSelected = useDebounce(eovsSelected, 500);
   const [eovsSearchTerms, setEovsSearchTerms] = useState("");
   // Not debounced, like realtimeOnly.
-  const [eovsMatchAll, setEovsMatchAll] = useState(false);
+  const [eovsMatchAll, setEovsMatchAll] = useState(true);
 
   const [orgsSelected, setOrgsSelected] = useState(defaultOrgsSelected);
   const debouncedOrgsSelected = useDebounce(orgsSelected, 500);
@@ -84,7 +93,6 @@ export default function FilterProvider({ children }) {
     defaultDatatsetsSelected,
   );
   const debouncedDatasetsSelected = useDebounce(datasetsSelected, 500);
-  const [datasetSearchTerms, setDatasetSearchTerms] = useState("");
 
   const [platformsSelected, setPlatformsSelected] = useState(
     defaultPlatformsSelected,
@@ -92,8 +100,8 @@ export default function FilterProvider({ children }) {
   const debouncedPlatformsSelected = useDebounce(platformsSelected, 500);
   const [platformsSearchTerms, setPlatformsSearchTerms] = useState("");
 
-  // Two lists because they map to different API parameters, rendered as one
-  // "Data Source" filter.
+  // Four lists because they map to different API parameters, rendered as one
+  // "Data Portal" tree (state/portals.js).
   const [erddapServerSelections, setErddapServersSelected] = useState(
     defaultErddapServersSelected,
   );
@@ -118,10 +126,33 @@ export default function FilterProvider({ children }) {
     defaultObisNodesSelected,
   );
   const debouncedObisNodesSelected = useDebounce(obisNodesSelected, 500);
+  // CKAN owners, not a filter: they say which servers and OBIS records make
+  // up each portal.
+  const [portalOwners, setPortalOwners] = useState([]);
+  const [obisCataloguesSelected, setObisCataloguesSelected] = useState(
+    defaultCataloguesSelected,
+  );
+  const debouncedObisCataloguesSelected = useDebounce(
+    obisCataloguesSelected,
+    500,
+  );
   const [sourcesSearchTerms, setSourcesSearchTerms] = useState("");
 
   // Not debounced: a single toggle, unlike the list filters.
   const [realtimeOnly, setRealtimeOnly] = useState(defaultRealtimeOnly);
+
+  // Not debounced either: the search box submits on Enter.
+  const [search, setSearchState] = useState(() => {
+    const params = new URL(window.location.href).searchParams;
+    return {
+      text: params.get("search") || "",
+      in: params.get("searchIn") === SEARCH_ALL ? SEARCH_ALL : SEARCH_TITLES,
+    };
+  });
+  const setSearch = useCallback(
+    (text, scope = SEARCH_TITLES) => setSearchState({ text, in: scope }),
+    [],
+  );
 
   const [startDate, setStartDate] = useState(defaultStartDate);
   const debouncedStartDate = useDebounce(startDate, 500);
@@ -153,16 +184,38 @@ export default function FilterProvider({ children }) {
 
   const anyServersSelected = erddapServersSelected.some((s) => s.isSelected);
   const anyObisNodesSelected = obisNodesSelected.some((n) => n.isSelected);
+  const anyCataloguesSelected = obisCataloguesSelected.some(
+    (c) => c.isSelected,
+  );
   const allObisNodesSelected =
     obisNodesSelected.length > 0 &&
     obisNodesSelected.every((n) => n.isSelected);
   const allObisNodesExcluded =
     obisNodesSelected.length > 0 &&
     obisNodesSelected.every((n) => n.isExcluded);
+  // A catalogue can own OBIS records, so it keeps OBIS in view like a node.
   const showObis =
-    (!anyServersSelected || anyObisNodesSelected) && !allObisNodesExcluded;
+    (!anyServersSelected || anyObisNodesSelected || anyCataloguesSelected) &&
+    !allObisNodesExcluded;
   // An empty /obisNodes means no OBIS data, so OBIS-only UI is hidden.
   const obisDataAvailable = obisNodesSelected.length > 0;
+
+  // Between an edit and its debounce firing, results still answer the old
+  // selection.
+  const filtersPending =
+    eovsSelected !== debouncedEovsSelected ||
+    orgsSelected !== debouncedOrgsSelected ||
+    datasetsSelected !== debouncedDatasetsSelected ||
+    platformsSelected !== debouncedPlatformsSelected ||
+    erddapServersSelected !== debouncedErddapServersSelected ||
+    obisNodesSelected !== debouncedObisNodesSelected ||
+    obisCataloguesSelected !== debouncedObisCataloguesSelected ||
+    startDate !== debouncedStartDate ||
+    endDate !== debouncedEndDate ||
+    startDepth !== debouncedStartDepth ||
+    endDepth !== debouncedEndDepth ||
+    scientificNamesSelected !== debouncedScientificNamesSelected ||
+    scientificNamesExcluded !== debouncedScientificNamesExcluded;
 
   // A memo, not effect-mirrored state: at the moment the trailing debounce
   // fires the debounced value equals the live one, so this lands one render
@@ -182,7 +235,10 @@ export default function FilterProvider({ children }) {
       scientificNamesExcluded: showObis ? debouncedScientificNamesExcluded : [],
       obisNodesSelected: debouncedObisNodesSelected,
       erddapServersSelected: debouncedErddapServersSelected,
+      obisCataloguesSelected: debouncedObisCataloguesSelected,
       realtimeOnly,
+      searchText: search.text,
+      searchIn: search.in,
       eovsMatchAll,
       orgsMatchAll,
       scientificNamesMatchAll,
@@ -200,7 +256,9 @@ export default function FilterProvider({ children }) {
       debouncedScientificNamesExcluded,
       debouncedObisNodesSelected,
       debouncedErddapServersSelected,
+      debouncedObisCataloguesSelected,
       realtimeOnly,
+      search,
       eovsMatchAll,
       orgsMatchAll,
       scientificNamesMatchAll,
@@ -248,12 +306,14 @@ export default function FilterProvider({ children }) {
 
   // So the UI can offer a retry instead of silently empty filters.
   const [catalogError, setCatalogError] = useState(false);
+  const [catalogErrorDetail, setCatalogErrorDetail] = useState(null);
   // Distinguishes "still loading" from "loaded but empty".
   const [catalogLoaded, setCatalogLoaded] = useState(false);
 
   // Seeded with any selections carried in the URL. Retryable via loadCatalog().
   const loadCatalog = useCallback(() => {
     setCatalogError(false);
+    setCatalogErrorDetail(null);
     const filtersFromURL = Object.fromEntries(
       new URL(window.location.href).searchParams,
     );
@@ -270,6 +330,7 @@ export default function FilterProvider({ children }) {
       includeObis,
       scientificNames,
       obisNodes,
+      obisCatalogues,
       realtimeOnly: realtimeOnlyFromURL,
       eovsMatch,
       organizationsMatch,
@@ -280,6 +341,7 @@ export default function FilterProvider({ children }) {
       excludeDatasetPKs,
       excludeErddapServers,
       excludeObisNodes,
+      excludeObisCatalogues,
       excludeScientificNames,
     } = filtersFromURL;
 
@@ -294,7 +356,10 @@ export default function FilterProvider({ children }) {
       setScientificNamesExcluded(namesFromURL(excludeScientificNames));
     }
     if (realtimeOnlyFromURL === "true") setRealtimeOnly(true);
-    if (eovsMatch === "all") setEovsMatchAll(true);
+    // Links from before AND became the default leave the param off for OR.
+    if (eovs?.split(",").filter(Boolean).length > 1) {
+      setEovsMatchAll(eovsMatch === "all");
+    }
     if (organizationsMatch === "all") setOrgsMatchAll(true);
     if (scientificNamesMatch === "all") setScientificNamesMatchAll(true);
     if (timeMin) setStartDate(timeMin);
@@ -316,9 +381,13 @@ export default function FilterProvider({ children }) {
               (p) => p.label_en === platform,
             );
 
+            const category = platformCategory(platform);
             return {
               title: platform,
+              titleTranslated: platformLabels(platform),
               pk: platform,
+              category,
+              categoryTranslated: platformLabels(category),
               isSelected: platformsFromURL.includes(platform),
               isExcluded: platformsExcludedFromURL.includes(platform),
               hover_en: platformMetadata?.definition_en,
@@ -390,6 +459,36 @@ export default function FilterProvider({ children }) {
       );
     });
 
+    const cataloguesRequest = fetchJson(`${server}/catalogues`).then(
+      (ownersR) => {
+        const asOption = ({ name, erddapServers }) => ({
+          title: name,
+          pk: name,
+          erddapServers: erddapServers ?? [],
+        });
+        const owners = ownersR.map((owner) => ({
+          ...asOption(owner),
+          sources: (owner.sources ?? [owner]).map(asOption),
+        }));
+        setPortalOwners(owners);
+        const obisSources = ownersR.flatMap((owner) =>
+          (owner.sources ?? [owner])
+            .filter((source) => source.hasObis)
+            .map((source) => source.name),
+        );
+        setObisCataloguesSelected(
+          obisSources.map((name) => ({
+            title: name,
+            isSelected: namesFromURL(obisCatalogues ?? "").includes(name),
+            isExcluded: namesFromURL(excludeObisCatalogues ?? "").includes(
+              name,
+            ),
+            pk: name,
+          })),
+        );
+      },
+    );
+
     const datasetsFromURL = (datasetPKs?.split(",") || []).map((e) =>
       Number.parseInt(e),
     );
@@ -417,8 +516,12 @@ export default function FilterProvider({ children }) {
       },
     );
 
-    const erddapServersFromURL = erddapServers?.split(",") || [];
-    const erddapServersExcludedFromURL = excludeErddapServers?.split(",") || [];
+    const erddapServersFromURL = (erddapServers?.split(",") || []).map(
+      currentErddapUrl,
+    );
+    const erddapServersExcludedFromURL = (
+      excludeErddapServers?.split(",") || []
+    ).map(currentErddapUrl);
     // Legacy share links used includeObis=false with no server list to mean
     // "ERDDAP data only", which now reads as every server selected.
     const selectAllServers =
@@ -448,6 +551,7 @@ export default function FilterProvider({ children }) {
       eovsRequest,
       orgsRequest,
       obisNodesRequest,
+      cataloguesRequest,
       datasetsRequest,
       erddapServersRequest,
     ]).then((results) => {
@@ -456,7 +560,12 @@ export default function FilterProvider({ children }) {
       const serviceDown = failed.some(
         (r) => !r.reason?.status || r.reason.status >= 500,
       );
-      if (serviceDown) setCatalogError(true);
+      if (serviceDown) {
+        setCatalogError(true);
+        setCatalogErrorDetail(
+          failed.find((r) => r.reason?.detail)?.reason.detail ?? null,
+        );
+      }
       setCatalogLoaded(true);
     });
   }, []);
@@ -470,7 +579,8 @@ export default function FilterProvider({ children }) {
 
   function resetFilters() {
     setRealtimeOnly(defaultRealtimeOnly);
-    setEovsMatchAll(false);
+    setSearch("");
+    setEovsMatchAll(true);
     setOrgsMatchAll(false);
     setScientificNamesMatchAll(false);
     setStartDate(defaultStartDate);
@@ -507,29 +617,21 @@ export default function FilterProvider({ children }) {
         return { ...node, isSelected: false, isExcluded: false };
       }),
     );
+    setObisCataloguesSelected(
+      obisCataloguesSelected.map((owner) => {
+        return { ...owner, isSelected: false, isExcluded: false };
+      }),
+    );
     setScientificNamesSelected([]);
     setScientificNamesExcluded([]);
   }
 
-  // Matches how MultiCheckboxFilter renders it.
-  const optionLabel = (option, translatable) => {
-    let title = option.title;
-    if (translatable) {
-      if (
-        option.titleTranslated &&
-        option.titleTranslated[i18n.languages[0]] &&
-        option.titleTranslated[i18n.languages[1]]
-      ) {
-        title = option.titleTranslated[i18n.language];
-      } else if (t(option.title)) {
-        title = t(option.title);
-      }
-    }
-    return capitalizeFirstLetter(title);
-  };
+  const optionLabel = (option, translatable) =>
+    filterOptionLabel(option, translatable, t, i18n.language);
 
   const value = {
     query,
+    filtersPending,
     eovsSelected,
     setEovsSelected,
     eovsSearchTerms,
@@ -540,8 +642,6 @@ export default function FilterProvider({ children }) {
     setOrgsSearchTerms,
     datasetsSelected,
     setDatasetsSelected,
-    datasetSearchTerms,
-    setDatasetSearchTerms,
     platformsSelected,
     setPlatformsSelected,
     platformsSearchTerms,
@@ -550,10 +650,16 @@ export default function FilterProvider({ children }) {
     setErddapServersSelected,
     obisNodesSelected,
     setObisNodesSelected,
+    portalOwners,
+    obisCataloguesSelected,
+    setObisCataloguesSelected,
     sourcesSearchTerms,
     setSourcesSearchTerms,
     realtimeOnly,
     setRealtimeOnly,
+    searchText: search.text,
+    searchIn: search.in,
+    setSearch,
     eovsMatchAll,
     setEovsMatchAll,
     orgsMatchAll,
@@ -585,6 +691,7 @@ export default function FilterProvider({ children }) {
     resetFilters,
     optionLabel,
     catalogError,
+    catalogErrorDetail,
     catalogLoaded,
     loadCatalog,
   };

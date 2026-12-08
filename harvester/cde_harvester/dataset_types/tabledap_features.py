@@ -13,7 +13,12 @@ from cde_harvester.core.day_sets import (
     days_to_ranges,
     total_days,
 )
-from cde_harvester.core.harvest_warnings import DAY_COUNT_FALLBACK, FEATURES_DROPPED
+from cde_harvester.core.errors import EmptyVariableError
+from cde_harvester.core.harvest_warnings import (
+    DAY_COUNT_FALLBACK,
+    DEPTH_RANGE_UNAVAILABLE,
+    FEATURES_DROPPED,
+)
 from cde_harvester.dataset_types.geo import classify_profile_location
 from cde_harvester.sources.erddap.client import ERDDAP, ResponseTooLargeError
 from cde_harvester.sources.erddap.dataset import is_valid_duration
@@ -401,6 +406,10 @@ def extract_features(dataset, handler):
 
             if "NaN" in max:
                 max = datetime.now(UTC).isoformat()
+                # The listing's maxTime is empty for an ongoing feed (ONC's
+                # open deployments), so it can't feed dataset_is_realtime().
+                if llat_variable == "time":
+                    dataset.coverage_time_max = max
 
             if llat_variable in vertical_variables:
                 min = float(min)
@@ -414,15 +423,25 @@ def extract_features(dataset, handler):
             profile_min_max = dataset.get_max_min(variables)
 
             if profile_min_max.empty:
-                logger.error(f"No data found for  {dataset.id}")
-                return profile_min_max
+                if dataset.has_values(llat_variable):
+                    raise EmptyVariableError(
+                        f"{llat_variable} has values, but none on a row where "
+                        f"{', '.join(profile_variable_list)} is filled"
+                    )
+                if llat_variable not in vertical_variables:
+                    raise EmptyVariableError(f"{llat_variable} is never filled")
+                # e.g. a surface wave buoy: harvested as if it had no depth.
+                logger.info(f"{llat_variable} is never filled, ignoring it")
+                continue
 
         profiles_with_lat_lon = profiles_with_lat_lon.join(profile_min_max)
 
     box = _lat_lon_box(dataset, profiles, profile_variable_list, logger, identity)
     if box.empty:
-        logger.error(f"No lat/lon data found for {dataset.id}")
-        return box
+        raise EmptyVariableError(
+            "No latitude/longitude values per feature: the per-feature min/max "
+            "query returned no rows"
+        )
 
     profiles_with_lat_lon = profiles_with_lat_lon.join(box)
 
@@ -438,6 +457,8 @@ def extract_features(dataset, handler):
     profiles_with_lat_lon = profiles_with_lat_lon.dropna(
         subset=["latitude", "longitude"]
     )
+    if profiles_with_lat_lon.empty:
+        dataset.no_features_reason = "Every feature has a missing latitude or longitude"
     # result_type="expand" leaves this object-typed and nothing coerces it later.
     profiles_with_lat_lon["show_as_point"] = profiles_with_lat_lon[
         "show_as_point"
@@ -493,6 +514,9 @@ def extract_features(dataset, handler):
         if dataset.id in dataset.erddap_server.gateway_timeouts:
             # The harvester retries the whole dataset once ERDDAP has cached it.
             logger.warning("Gateway timeout while counting; deferring the dataset")
+            dataset.no_features_reason = (
+                "ERDDAP timed out (504) while counting records, again after a retry"
+            )
             return pd.DataFrame()
         profiles = _count_records(
             dataset, profiles, profile_variable_list, count_variables,
@@ -508,6 +532,9 @@ def extract_features(dataset, handler):
 
     if profiles.empty:
         logger.error("Error counting records")
+        dataset.no_features_reason = (
+            "The record-count query returned no counts for any feature"
+        )
         return profiles
 
     profiles = profiles.reset_index(drop=False).copy()
@@ -535,22 +562,16 @@ def extract_features(dataset, handler):
     profiles["dataset_id"] = dataset.id
     profiles["erddap_url"] = dataset.erddap_url
 
-    if "altitude" in dataset.variables_list:
-        profiles["altitude_min"] = -profiles["altitude_min"]
-        profiles["altitude_max"] = -profiles["altitude_max"]
-        profiles = profiles.rename(
-            {
-                "depth_min": "altitude_min",
-                "depth_max": "altitude_max",
-            }
-        )
+    if "altitude_min" in profiles:
+        profiles["depth_min"] = -profiles.pop("altitude_max")
+        profiles["depth_max"] = -profiles.pop("altitude_min")
 
     if "depth_min" not in profiles:
         profiles["depth_min"] = 0
         profiles["depth_max"] = 0
 
-    profiles["depth_min"].fillna(0, inplace=True)
-    profiles["depth_max"].fillna(0, inplace=True)
+    profiles["depth_min"] = profiles["depth_min"].fillna(0)
+    profiles["depth_max"] = profiles["depth_max"].fillna(0)
 
     if "profile_id" not in profiles:
         profiles["profile_id"] = ""
@@ -585,22 +606,38 @@ def extract_features(dataset, handler):
 
     profiles = profiles.round(4)
 
+    # A depth outside the range is a bad sample (e.g. QC-flagged recovery
+    # spikes in actual_range), not a misplaced feature: drop the range only.
+    bad_depth = (profiles["depth_max"] > 15000) | (profiles["depth_min"] < -100)
+    if bad_depth.any():
+        dataset.warnings.add(
+            DEPTH_RANGE_UNAVAILABLE,
+            f"Depth range of {int(bad_depth.sum())} of {len(profiles)} features "
+            "outside -100..15000 m; kept at depth 0",
+            items=_feature_ids(profiles[bad_depth]),
+            count=int(bad_depth.sum()),
+        )
+        profiles.loc[bad_depth, ["depth_min", "depth_max"]] = None
+
     profiles_bad_geom_query = """((latitude <= -90) or (latitude >= 90) or  \
-                                (longitude <= -180) or (longitude >= 180) or  \
-                                (depth_max > 15000) or (depth_min < -100)) or \
+                                (longitude <= -180) or (longitude >= 180)) or \
                                 records_per_day.isnull()
                               """
     profiles_bad_geom = profiles.query(profiles_bad_geom_query)
 
     if not profiles_bad_geom.empty:
+        message = (
+            f"{len(profiles_bad_geom)} of {len(profiles)} features removed: "
+            "latitude/longitude out of range or no record count"
+        )
         dataset.warnings.add(
             FEATURES_DROPPED,
-            f"{len(profiles_bad_geom)} of {len(profiles)} features removed: "
-            "latitude/longitude out of range, depth outside -100..15000 m, "
-            "or no record count",
+            message,
             items=_feature_ids(profiles_bad_geom),
             count=len(profiles_bad_geom),
         )
         profiles = profiles.query("not " + profiles_bad_geom_query)
+        if profiles.empty:
+            dataset.no_features_reason = message
 
     return profiles

@@ -21,6 +21,7 @@ export default function DownloadModal() {
       show={showDownloadModal}
       onHide={() => setShowDownloadModal(false)}
       className="downloadModal"
+      sheet
       data-testid="download-modal"
       dialogClassName="downloadModalDialog"
       aria-labelledby="downloadModalTitle"
@@ -32,9 +33,9 @@ export default function DownloadModal() {
           </span>
           <span className="downloadModalTitleText">
             <span className="downloadModalTitleRow">
-              <span className="downloadModalTitleHeading">
+              <h2 className="downloadModalTitleHeading">
                 {t("downloadModalTitleText")}
-              </span>
+              </h2>
               {selectedCount > 0 && (
                 <span
                   className="downloadModalTitleCounter"

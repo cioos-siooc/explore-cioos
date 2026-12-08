@@ -6,12 +6,15 @@ erddap_urls:
   - https://erddap.ogsl.ca/erddap
   - https://www.smartatlantic.ca/erddap
   - https://catalogue.hakai.org/erddap
-  - https://cioosatlantic.ca/erddap
+  - https://erddap.cioosatlantic.ca/erddap
   - https://dap.oceannetworks.ca/erddap
   - https://data.ceotr.ca/erddap
   - https://cnodc-cndoc.azure.cloud-nuage.dfo-mpo.gc.ca/erddap/
+  - https://salishsea.eos.ubc.ca/erddap
+  - https://erddap.oceantrack.org/erddap
 
-# set to true to test with caching. Turn to False for production.
+# cache ERDDAP data responses for 12h on the harvester_cache volume (useful on
+# dev, where redeploys interrupt harvests)
 # defaults to false
 cache: False
 

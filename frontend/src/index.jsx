@@ -6,10 +6,10 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import LanguageDetector from "i18next-browser-languagedetector";
 import Loading from "./components/Controls/Loading/Loading.jsx";
-import translationEN from "./locales/en/translation.json";
-import translationFR from "./locales/fr/translation.json";
+import { resources } from "./locales/resources.js";
 import App from "./components/App.jsx";
-import { BrowserRouter, Navigate, Route } from "react-router-dom";
+import LocaleProvider from "./components/ui/LocaleProvider.jsx";
+import { BrowserRouter, Navigate, Route } from "react-router";
 import { clearLegacyCookies } from "./state/usePersistentState.js";
 
 // Self-hosted, not Google Fonts, which would hand visitors' IPs to Google
@@ -36,24 +36,20 @@ const HarvestDataset = lazy(
   () => import("./components/Harvest/HarvestDataset.jsx"),
 );
 const HarvestRun = lazy(() => import("./components/Harvest/HarvestRun.jsx"));
-const HarvestDownloads = lazy(
-  () => import("./components/Harvest/HarvestDownloads.jsx"),
-);
 const HarvestDocs = lazy(() => import("./components/Harvest/HarvestDocs.jsx"));
-const HarvestDownloadJob = lazy(
-  () => import("./components/Harvest/HarvestDownloadJob.jsx"),
-);
-
-const resources = {
-  en: {
-    translation: translationEN,
-  },
-  fr: {
-    translation: translationFR,
-  },
-};
 
 clearLegacyCookies();
+
+// A deploy deletes the previous build's chunks, so a tab opened before it
+// fails its next lazy import. Reload to fetch the new build (the URL carries
+// the state). A page this fresh is the new build already: reloading it again
+// would loop, so let that failure surface instead.
+const STALE_BUILD_MIN_AGE_MS = 10_000;
+window.addEventListener("vite:preloadError", (event) => {
+  if (performance.now() < STALE_BUILD_MIN_AGE_MS) return;
+  event.preventDefault();
+  window.location.reload();
+});
 
 const urlLanguage = new URL(window.location.href).searchParams.get("lang");
 
@@ -67,10 +63,10 @@ i18n
   .use(LanguageDetector)
   .init({
     resources,
-    showSupportNotice: false,
     supportedLngs: ["en", "fr"],
     lng: urlLanguage || undefined,
     fallbackLng: ["en", "fr"],
+    interpolation: { escapeValue: false }, // React already escapes; i18next's escaping showed as "&#x2F;"
     detection: {
       order: ["querystring", "localStorage", "htmlTag"],
       lookupQuerystring: "lang",
@@ -81,27 +77,26 @@ i18n
 const domContainer = document.querySelector("#app");
 createRoot(domContainer).render(
   <Suspense fallback={<Loading />}>
-    <BrowserRouter basename={process.env.BASE_URL}>
-      <SentryRoutes>
-        <Route path="/" element={<App />} />
-        <Route path="/harvest" element={<HarvestOverview />} />
-        <Route path="/harvest/server/:slug" element={<HarvestServer />} />
-        <Route
-          path="/harvest/dataset/:slug/:datasetId"
-          element={<HarvestDataset />}
-        />
-        <Route path="/harvest/run/:runId" element={<HarvestRun />} />
-        <Route path="/harvest/downloads" element={<HarvestDownloads />} />
-        <Route
-          path="/harvest/docs"
-          element={<Navigate to="/harvest/docs/workflow" replace />}
-        />
-        <Route path="/harvest/docs/:doc" element={<HarvestDocs />} />
-        <Route
-          path="/harvest/downloads/:jobId"
-          element={<HarvestDownloadJob />}
-        />
-      </SentryRoutes>
-    </BrowserRouter>
+    <LocaleProvider>
+      {/* Synchronous URL updates, as in v6: SelectionProvider and UrlSync rely on
+        a URL write batching with the state set beside it. */}
+      <BrowserRouter basename={process.env.BASE_URL} useTransitions={false}>
+        <SentryRoutes>
+          <Route path="/" element={<App />} />
+          <Route path="/harvest" element={<HarvestOverview />} />
+          <Route path="/harvest/server/:slug" element={<HarvestServer />} />
+          <Route
+            path="/harvest/dataset/:slug/:datasetId"
+            element={<HarvestDataset />}
+          />
+          <Route path="/harvest/run/:runId" element={<HarvestRun />} />
+          <Route
+            path="/harvest/docs"
+            element={<Navigate to="/harvest/docs/workflow" replace />}
+          />
+          <Route path="/harvest/docs/:doc" element={<HarvestDocs />} />
+        </SentryRoutes>
+      </BrowserRouter>
+    </LocaleProvider>
   </Suspense>,
 );

@@ -2,13 +2,17 @@ import json
 import logging
 import os
 import pathlib
+import shutil
+import time
 import traceback
 
 import sentry_sdk
 from cde_harvester.core.issues import error_signature, report_issues
+from cioos_downloader import downloader_wrapper
+from cioos_downloader.download_erddap import FORMATS
+from cioos_downloader.package import REASONS
 from dotenv import load_dotenv
-from erddap_downloader import downloader_wrapper
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import Environment, FileSystemLoader, select_autoescape
 from loguru import logger
 from sentry_sdk.integrations.loguru import LoguruIntegration
 from sqlalchemy import create_engine, text
@@ -20,7 +24,7 @@ this_directory = pathlib.Path(__file__).parent.absolute()
 schema_path = os.path.join(this_directory, "templates")
 
 template_loader = FileSystemLoader(searchpath=schema_path)
-template_env = Environment(loader=template_loader)
+template_env = Environment(loader=template_loader, autoescape=select_autoescape(["html.j2"]))
 
 envs = os.environ
 
@@ -41,7 +45,7 @@ sentry_sdk.init(
 
 
 database_link = (
-    f"postgresql://{envs['DB_USER']}:{envs['DB_PASSWORD']}"
+    f"postgresql+psycopg2://{envs['DB_USER']}:{envs['DB_PASSWORD']}"
     f"@{envs['DB_HOST']}:{envs.get('DB_PORT', 5432)}/{envs['DB_NAME']}"
 )
 logger.debug("Connecting to {}", envs["DB_HOST"])
@@ -52,18 +56,11 @@ engine = create_engine(database_link)
 # string "NOW()" in a text column is unaffected.
 SQL_NOW = "NOW()"
 
-create_pdf = False
-
 # In production, this is mapped to a WAF via a host mounted volume
 output_folder = "./downloads"
 # Touched after every served poll. The container HEALTHCHECK reads its age, and
 # nginx serves it at /downloads/healthz, which proves the volume is shared.
 heartbeat_file = pathlib.Path(output_folder) / "healthz"
-
-
-if "CREATE_PDF" in envs:
-    create_pdf = envs["CREATE_PDF"] == "True"
-    logger.info("Create PDFs: {}", create_pdf)
 
 
 def get_a_download_job():
@@ -91,27 +88,17 @@ def get_a_download_job():
     return row
 
 
-def email_user(email, status, zip_filename, downloader_output, language):
+def email_user(email, status, zip_filename, downloader_output, language, explorer_url=None):
     """
     Send the user a success/failed message
     """
 
-    # Reasons a dataset ends up in the zip vs. gets left out. Anything not
-    # COMPLETED/PARTIAL didn't make it in — surface it to the user.
+    # Anything not COMPLETED/PARTIAL didn't make it into the zip.
     _INCLUDED = ("COMPLETED", "PARTIAL")
-    _MISS_REASON = {
-        "FAILED": "could not be retrieved from its source",
-        "EMPTY": "had no data matching your selection",
-        "IGNORED": "was skipped because the download size limit was reached",
-    }
-    _MISS_REASON_FR = {
-        "FAILED": "n'a pas pu être récupéré depuis sa source",
-        "EMPTY": "ne contenait aucune donnée correspondant à votre sélection",
-        "IGNORED": "a été ignoré car la limite de taille de téléchargement a été atteinte",
-    }
 
     dataset_urls = []
     failed_datasets = []
+    fallback_datasets = []
     if downloader_output:
         for dataset in downloader_output["erddap_report"]:
             # OBIS datasets aren't on an ERDDAP server (erddap_url is the
@@ -127,20 +114,28 @@ def email_user(email, status, zip_filename, downloader_output, language):
                     dataset["erddap_url"] + "/info/" + dataset["dataset_id"] + "/index.html"
                 )
 
+            title = dataset.get("title")
+            label = f"{title} ({dataset['dataset_id']})" if title else dataset["dataset_id"]
             if dataset.get("status") not in _INCLUDED:
                 failed_datasets += [{
-                    "dataset_id": dataset["dataset_id"],
-                    "reason": _MISS_REASON.get(
-                        dataset.get("status"), "could not be included"
-                    ),
-                    "reason_fr": _MISS_REASON_FR.get(
-                        dataset.get("status"), "n'a pas pu être inclus"
-                    ),
+                    "dataset_id": label,
+                    "reason": REASONS["en"].get(dataset.get("status"), "could not be included"),
+                    "reason_fr": REASONS["fr"].get(dataset.get("status"), "n'a pas pu être inclus"),
+                    # The server's own words; the README has the full text and URLs.
+                    "error": (dataset.get("erddap_error") or "").replace("\n", "; ")[:300],
                 }]
                 # Don't cite a dataset that isn't in the zip.
                 continue
 
-            out = {"source_label": source_label, "source_url": source_url}
+            if dataset.get("format_fallback"):
+                requested = FORMATS[dataset["requested_format"]].label
+                fallback_datasets += [{
+                    "dataset_id": label,
+                    "reason": REASONS["en"]["fallback"].format(format=requested),
+                    "reason_fr": REASONS["fr"]["fallback"].format(format=requested),
+                }]
+
+            out = {"label": label, "source_label": source_label, "source_url": source_url}
             if dataset["ckan_id"]:
                 out["ckan_url"] = (
                     "https://catalogue.cioos.ca/dataset/" + dataset["ckan_id"]
@@ -175,32 +170,36 @@ def email_user(email, status, zip_filename, downloader_output, language):
 
     template_name = "completed" if status == "over-limit" else status
 
-    language_list = ["en", "fr"] if language == "en" else ["fr", "en"]
+    lang = "fr" if language == "fr" else "en"
 
-    subject = []
-    body = []
+    app_url = envs.get("APP_URL", "https://explore.cioos.ca").rstrip("/")
+    context = {
+        "lang": lang,
+        "app_url": app_url,
+        # Reopens the explorer on the selection; jobs queued before web-api stored it lack one.
+        "search_url": explorer_url or app_url,
+        # The explorer opens its feedback form on ?feedback.
+        "feedback_url": f"{app_url}/?lang={lang}&feedback",
+        "dataset_urls": dataset_urls,
+        "download_url": download_url,
+        "status": status,
+        "failed_datasets": failed_datasets,
+        "fallback_datasets": fallback_datasets,
+        "retention_days": DOWNLOAD_RETENTION_DAYS,
+    }
 
-    for language_option in language_list:
-        template = template_env.get_template(f"{template_name}-{language_option}.j2")
+    body_text = "".join(
+        template_env.get_template(name).render(**context) for name in (f"{template_name}-{lang}.j2", "footer.j2")
+    )
+    subject_text = email_subject[status][lang]
 
-        body += [
-            template.render(
-                dataset_urls=dataset_urls,
-                download_url=download_url,
-                status=status,
-                failed_datasets=failed_datasets,
-            )
-        ]
-        subject += [email_subject[status][language_option]]
+    body_html = template_env.get_template("email.html.j2").render(
+        **context,
+        subject=subject_text,
+        logo_url=f"{app_url}/cioos-logo-email-{lang}.png",
+    )
 
-    template = template_env.get_template("footer.j2")
-    footer = template.render()
-
-    language_divider = "\n\n================================\n\n"
-    body_text = language_divider.join(body) + footer
-    subject_text = " / ".join(subject)
-
-    send_email(email, body_text, subject_text)
+    send_email(email, body_text, subject_text, body_html)
 
 
 def run_download(row):
@@ -220,7 +219,6 @@ def run_download(row):
         downloader_output = downloader_wrapper.run_download_query(
             download_query=downloader_input,
             output_folder=output_folder,
-            create_pdf=create_pdf,
         )
 
         status = "completed"
@@ -294,7 +292,8 @@ def run_download(row):
         status,
         zip_filename,
         downloader_output,
-        downloader_input["user_query"]["language"],
+        user_query["language"],
+        user_query.get("explorer_url"),
     )
 
     return status
@@ -465,6 +464,42 @@ def forget_expired_emails():
         return
     if forgotten:
         logger.info("Cleared the email from {} expired download jobs", forgotten)
+
+
+# The email and the Download modal (downloadEmailNotice) state this lifetime.
+DOWNLOAD_RETENTION_DAYS = 7
+
+
+def delete_expired_downloads():
+    """Delete download zips past retention; never raises."""
+    cutoff = time.time() - DOWNLOAD_RETENTION_DAYS * 24 * 60 * 60
+    deleted = 0
+    try:
+        for path in pathlib.Path(output_folder).glob("cde_download_*.zip"):
+            if path.stat().st_mtime < cutoff:
+                path.unlink(missing_ok=True)
+                deleted += 1
+    except OSError:
+        logger.exception("Could not delete expired downloads")
+        sentry_sdk.capture_exception()
+    if deleted:
+        logger.info("Deleted {} expired downloads", deleted)
+
+
+def delete_abandoned_job_folders():
+    """Remove the working folders of downloads whose process was killed; never
+    raises. Call it between jobs only: a running job's folder looks the same."""
+    removed = 0
+    try:
+        for path in pathlib.Path().glob(downloader_wrapper.JOB_FOLDER_PREFIX + "*"):
+            if path.is_dir():
+                shutil.rmtree(path)
+                removed += 1
+    except OSError:
+        logger.exception("Could not delete abandoned download folders")
+        sentry_sdk.capture_exception()
+    if removed:
+        logger.info("Deleted {} abandoned download folders", removed)
 
 
 def update_download_jobs(pk, row, session=None):

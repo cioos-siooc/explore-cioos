@@ -9,6 +9,10 @@
 #                           false        never
 #                           true/once    only when the database is empty (new install)
 #                           always       every deploy, regardless of DB contents
+#   RESUME_ORPHANED_RUNS  (default true)  mark runs killed by the last restart
+#                         Crashed and rerun them (cde_harvester.prefect_recovery).
+#                         Set false when other workers share the pool: their
+#                         live runs would be marked Crashed too.
 #   HARVESTER_CRON / VERNACULARS_CRON     (optional) recurring schedules
 #
 # Remote workers set REGISTER_DEPLOYMENTS=false so they ONLY poll the central
@@ -88,6 +92,13 @@ if [ "${REGISTER_DEPLOYMENTS:-true}" = "true" ]; then
       ;;
   esac
 
+  # After registration (Harvest All must accept `sources`), before this worker
+  # starts taking runs of its own.
+  if [ "${RESUME_ORPHANED_RUNS:-true}" = "true" ]; then
+    uv run python -m cde_harvester.prefect_recovery -f "${CONFIG_FILE}" \
+      || echo "[worker-entrypoint] orphaned-run recovery failed; worker will still start"
+  fi
+
   if [ "${SHOULD_HARVEST}" = "true" ]; then
     # Non-fatal so a transient API hiccup can't block the worker.
     uv run prefect deployment run "Harvest All Sources/cde-harvest-all" \
@@ -98,7 +109,7 @@ fi
 # Cap concurrent flow runs: unbounded, ten parallel harvests (one OS process
 # each) exhausted RAM + swap on a 15.7 GB host and livelocked it.
 # --with-healthcheck serves /health on :8080 for the compose healthcheck.
-WORKER_LIMIT="${HARVEST_WORKER_LIMIT:-2}"
+WORKER_LIMIT="${HARVEST_WORKER_LIMIT:-3}"
 
 echo "[worker-entrypoint] Starting process worker on pool ${POOL_NAME} (concurrency limit ${WORKER_LIMIT})"
 exec uv run prefect worker start --pool "${POOL_NAME}" --type process \

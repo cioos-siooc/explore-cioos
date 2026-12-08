@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import time
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 
 import pandas as pd
 import requests
@@ -28,6 +29,7 @@ from cde_harvester.sources.base import BaseHarvester, HarvestResult
 from cde_harvester.sources.ckan.create_ckan_obis_link import get_ckan_obis_records
 from cde_harvester.sources.obis.discovery import ObisDatasetDiscovery
 from cde_harvester.sources.obis.geo_filter import ObisGeoFilter
+from cde_harvester.user_agent import HEADERS
 from cioos_metadata_conversion.load_from import obis as obis_conversion
 from cioos_metadata_conversion.load_from.obis import map_obis_to_cioos
 from prefect import task
@@ -35,6 +37,7 @@ from prefect import task
 logger = logging.getLogger(__name__)
 
 OBIS_SOURCE_URL = "https://obis.org"
+OBIS_PARQUET_URL = "https://obis-open-data.s3.amazonaws.com/occurrence/{dataset_id}.parquet"
 
 # Bounds the per-occurrence dicts `to_dict` builds (540 bytes/row, ~1.1 GiB on
 # the largest OBIS dataset if all live at once).
@@ -122,6 +125,53 @@ class _OccurrenceCacheWriter:
             self.rows_written += 1
 
 
+_OCCURRENCE_CACHE_PREFIX = '{"results": ['
+_OCCURRENCE_CACHE_READ_CHARS = 1 << 20
+
+
+def _iter_occurrence_cache(path, slice_rows=OCCURRENCE_CACHE_SLICE_ROWS):
+    """Reads what _OccurrenceCacheWriter wrote, one slice at a time: json.load of
+    the largest cache (472 MB gzip) OOM-killed a 6GB worker.
+
+    Raises ValueError (JSONDecodeError included), EOFError or OSError on a
+    malformed or truncated file.
+    """
+    decoder = json.JSONDecoder()
+    opener = gzip.open if path.endswith(".gz") else open
+    rows = []
+    with opener(path, "rt") as f:
+        if f.read(len(_OCCURRENCE_CACHE_PREFIX)) != _OCCURRENCE_CACHE_PREFIX:
+            raise ValueError(f"{path} does not start with {_OCCURRENCE_CACHE_PREFIX!r}")
+        buf, pos, eof = "", 0, False
+        while True:
+            while True:
+                while pos < len(buf) and buf[pos] in ", \t\r\n":
+                    pos += 1
+                if pos < len(buf) or eof:
+                    break
+                buf, pos = f.read(_OCCURRENCE_CACHE_READ_CHARS), 0
+                eof = not buf
+            if pos >= len(buf):
+                raise ValueError(f"{path} ends before its results list closes")
+            if buf[pos] == "]":
+                break
+            try:
+                row, pos = decoder.raw_decode(buf, pos)
+            except json.JSONDecodeError:
+                if eof:
+                    raise
+                # The row straddles the buffer's end.
+                more = f.read(_OCCURRENCE_CACHE_READ_CHARS)
+                buf, pos, eof = buf[pos:] + more, 0, not more
+                continue
+            rows.append(row)
+            if len(rows) == slice_rows:
+                yield pd.DataFrame(rows)
+                rows = []
+    if rows:
+        yield pd.DataFrame(rows)
+
+
 class OBISHarvester(BaseHarvester):
     MAX_RETRIES = 5
 
@@ -154,7 +204,7 @@ class OBISHarvester(BaseHarvester):
                            error_message=None, duration_ms=None, warnings=None):
             query_urls = [
                 f"https://api.obis.org/v3/dataset/{dataset_id}",
-                f"https://obis-open-data.s3.amazonaws.com/occurrence/{dataset_id}.parquet",
+                OBIS_PARQUET_URL.format(dataset_id=dataset_id),
             ]
             all_attempts.append({
                 "run_id": self.run_id,
@@ -177,6 +227,7 @@ class OBISHarvester(BaseHarvester):
                 self.logger.info("Processing OBIS dataset %d/%d: %s", i, total, dataset_id)
                 last_error = None
                 t0 = time.monotonic()
+                self._expire_stale_cache(dataset_id)
                 for attempt in range(1, self.MAX_RETRIES + 1):
                     try:
                         metadata = self.fetch_dataset_metadata(dataset_id)
@@ -329,6 +380,8 @@ class OBISHarvester(BaseHarvester):
         if df_ckan.empty:
             df_datasets["title_fr"] = None
             df_datasets["ckan_id"] = None
+            df_datasets["ckan_owner"] = None
+            df_datasets["ckan_sources"] = None
             df_datasets["metadata"] = None
             return df_datasets
 
@@ -338,9 +391,15 @@ class OBISHarvester(BaseHarvester):
             lambda r: r["ckan_eovs"] if isinstance(r.get("ckan_eovs"), list) and r["ckan_eovs"] else r["eovs"],
             axis=1,
         )
+        df_datasets["organizations"] = df_datasets.apply(
+            lambda r: r["ckan_organizations"]
+            if isinstance(r.get("ckan_organizations"), list) and r["ckan_organizations"]
+            else r["organizations"],
+            axis=1,
+        )
         df_datasets["title"] = df_datasets["ckan_title"].fillna(df_datasets["title"])
 
-        df_datasets.drop(columns=["ckan_eovs", "ckan_title"], inplace=True)
+        df_datasets.drop(columns=["ckan_eovs", "ckan_organizations", "ckan_title"], inplace=True)
         df_datasets.rename(columns={"ckan_metadata": "metadata"}, inplace=True)
 
         return df_datasets
@@ -541,6 +600,7 @@ class OBISHarvester(BaseHarvester):
             "dataset_id": dataset_id,
             "cdm_data_type": "Point",
             "platform": "unknown",
+            "platform_category": "unknown",
             "eovs": [],
             "declared_eovs": [],
             "organizations": organizations,
@@ -553,18 +613,42 @@ class OBISHarvester(BaseHarvester):
             "first_eov_column": None,
             "source_type": "obis",
             "obis_nodes": obis_nodes,
+            "archive_url": metadata.get("archive") or None,
         }])
         return dataset_row
 
+    def _cache_files(self, dataset_id):
+        return [
+            path
+            for name in [f"{dataset_id}.json", f"{dataset_id}_metadata.json", f"{dataset_id}_cioos.json"]
+            for path in [os.path.join(self.folder, name), os.path.join(self.folder, name + ".gz")]
+            if os.path.isfile(path)
+        ]
+
     def _clear_cache(self, dataset_id):
-        for name in [f"{dataset_id}.json", f"{dataset_id}_metadata.json", f"{dataset_id}_cioos.json"]:
-            for path in [
-                os.path.join(self.folder, name),
-                os.path.join(self.folder, name + ".gz"),
-            ]:
-                if os.path.isfile(path):
-                    os.remove(path)
-                    self.logger.info("Cleared cache file: %s", path)
+        for path in self._cache_files(dataset_id):
+            os.remove(path)
+            self.logger.info("Cleared cache file: %s", path)
+
+    def _expire_stale_cache(self, dataset_id):
+        """Clears the dataset's cache when OBIS rewrote its parquet export after
+        the oldest cache file was written, i.e. the dataset was re-ingested.
+
+        Datasets without a parquet export (REST-only) keep their cache.
+        """
+        cache_files = self._cache_files(dataset_id)
+        if not cache_files:
+            return
+        try:
+            response = requests.head(OBIS_PARQUET_URL.format(dataset_id=dataset_id), headers=HEADERS, timeout=30)
+            response.raise_for_status()
+            published = parsedate_to_datetime(response.headers["Last-Modified"]).timestamp()
+        except (requests.RequestException, KeyError, TypeError, ValueError) as e:
+            self.logger.info("Keeping %s cache, parquet freshness unknown: %s", dataset_id, e)
+            return
+        if published > min(os.path.getmtime(path) for path in cache_files):
+            self.logger.info("OBIS republished %s since it was cached, re-fetching", dataset_id)
+            self._clear_cache(dataset_id)
 
     def _read_cache(self, path):
         gz_path = path + ".gz"
@@ -601,7 +685,7 @@ class OBISHarvester(BaseHarvester):
 
         url = f"https://api.obis.org/v3/dataset/{dataset_id}"
         try:
-            response = requests.get(url, timeout=30)
+            response = requests.get(url, headers=HEADERS, timeout=30)
             response.raise_for_status()
             data = response.json()
             results = data.get("results", [])
@@ -623,18 +707,25 @@ class OBISHarvester(BaseHarvester):
         os.makedirs(self.folder, exist_ok=True)
         cache_file = os.path.join(self.folder, f"{dataset_id}.json")
 
-        cached = self._read_cache(cache_file)
-        if cached is not None:
+        for path in (cache_file + ".gz", cache_file):
+            if not os.path.isfile(path):
+                continue
             self.logger.info("Loaded %s occurrences from cache", dataset_id)
-            # pop, not get: lets each slice be freed as the caller consumes it.
-            results = cached.pop("results", [])
-            del cached
-            for start in range(0, len(results), OCCURRENCE_CACHE_SLICE_ROWS):
-                yield pd.DataFrame(results[start:start + OCCURRENCE_CACHE_SLICE_ROWS])
-            return
+            yielded_any = False
+            try:
+                for chunk in _iter_occurrence_cache(path, OCCURRENCE_CACHE_SLICE_ROWS):
+                    yielded_any = True
+                    yield chunk
+                return
+            except (ValueError, EOFError, OSError) as e:
+                self.logger.warning("Corrupt cache file %s, will re-fetch: %s", path, e)
+                os.remove(path)
+                if yielded_any:
+                    # Same rule as the parquet stream below: the retry loop redoes the dataset.
+                    raise
 
         import duckdb
-        url = f"https://obis-open-data.s3.amazonaws.com/occurrence/{dataset_id}.parquet"
+        url = OBIS_PARQUET_URL.format(dataset_id=dataset_id)
 
         lat_min, lat_max = -85.06, 85.06
         lon_min, lon_max = -180, 180
@@ -671,10 +762,10 @@ class OBISHarvester(BaseHarvester):
             con.execute(
                 f"COPY ({query}) TO '{local_parquet}' (FORMAT PARQUET, COMPRESSION zstd)"
             )
-            relation = con.sql(f"SELECT * FROM read_parquet('{local_parquet}')")
+            con.execute(f"SELECT * FROM read_parquet('{local_parquet}')")
             with _OccurrenceCacheWriter(cache_file) as writer:
                 while True:
-                    chunk = relation.fetch_df_chunk(FETCH_VECTORS_PER_CHUNK)
+                    chunk = con.fetch_df_chunk(FETCH_VECTORS_PER_CHUNK)
                     if chunk.empty:
                         break
                     writer.write(chunk)
@@ -722,7 +813,7 @@ class OBISHarvester(BaseHarvester):
         seen = 0
 
         while True:
-            response = requests.get(url, timeout=60)
+            response = requests.get(url, headers=HEADERS, timeout=60)
             response.raise_for_status()
             page_data = response.json()
             results = page_data.get("results", [])

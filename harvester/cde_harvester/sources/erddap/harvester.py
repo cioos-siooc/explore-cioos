@@ -20,7 +20,7 @@ from cde_harvester.core.errors import (
     RESPONSE_TOO_LARGE,
     UNCHANGED,
     UNKNOWN_ERROR,
-    ResponseTooLargeError,
+    DatasetDataError,
 )
 from cde_harvester.core.frame_spill import SpillSet
 from cde_harvester.core.harvest_warnings import FEATURES_HIDDEN, TRACKS_UNAVAILABLE
@@ -113,12 +113,13 @@ class ERDDAPHarvester(BaseHarvester):
     DATASET_FLUSH_EVERY = 50
 
     def __init__(self, erddap_url, limit_dataset_ids=None, cache_requests=False,
-                 run_id=None, skip_unchanged=False):
+                 run_id=None, skip_unchanged=False, ckan_ids=None):
         self.erddap_url = erddap_url
         self.limit_dataset_ids = limit_dataset_ids
         self.cache_requests = cache_requests
         self.run_id = run_id
         self.skip_unchanged = skip_unchanged
+        self.ckan_ids = ckan_ids
 
     @staticmethod
     def get_datasets_to_skip():
@@ -163,7 +164,7 @@ class ERDDAPHarvester(BaseHarvester):
         df_all_datasets = erddap.df_all_datasets
 
         previous_hashes = (
-            load_previous_hashes(self.erddap_url) if self.skip_unchanged else {}
+            load_previous_hashes(self.erddap_url, self.ckan_ids) if self.skip_unchanged else {}
         )
 
         empty_attempts = pd.DataFrame(
@@ -193,24 +194,25 @@ class ERDDAPHarvester(BaseHarvester):
 
         unsupported_datasets = df_all_datasets.query(f"not ({cdm_data_type_test})")
         if not unsupported_datasets.empty:
-            unsupported_datasets_list = unsupported_datasets["datasetID"].to_list()
-            erddap_logger.warning(
-                f"Skipping datasets because cdm_data_type is not "
-                f"{cdm_data_types_supported}: {unsupported_datasets_list}"
+            erddap_logger.info(
+                "Skipping datasets whose cdm_data_type CDE does not map: %s",
+                unsupported_datasets["datasetID"].to_list(),
             )
             base = self.erddap_url.rstrip("/")
-            for dataset_id in unsupported_datasets_list:
+            for dataset_id, cdm_type in unsupported_datasets[
+                ["datasetID", "cdm_data_type"]
+            ].itertuples(index=False):
                 skipped_datasets_reasons += [
                     [erddap_url, dataset_id, CDM_DATA_TYPE_UNSUPPORTED]
                 ]
-                cdm_type = unsupported_datasets.loc[
-                    unsupported_datasets["datasetID"] == dataset_id, "cdm_data_type"
-                ].iloc[0]
                 attempt_records.append(_build_attempt(
                     self.run_id, self.erddap_url, dataset_id,
                     status="skipped",
                     reason_code=CDM_DATA_TYPE_UNSUPPORTED,
-                    error_message=f"cdm_data_type={cdm_type!r} not in {cdm_data_types_supported}",
+                    error_message=(
+                        f"Not mapped: cdm_data_type={cdm_type!r}. CDE maps "
+                        f"{', '.join(cdm_data_types_supported)} datasets."
+                    ),
                     query_urls=[f"{base}/info/{dataset_id}/index.html"],
                 ))
 
@@ -379,12 +381,12 @@ def harvest_dataset(erddap, dataset_id, previous_hashes=None, skip_unchanged=Fal
     dataset = None
     progress = f" {idx}/{total}" if idx and total else ""
     try:
-        new_hash, has_files, hash_reason = erddap.get_croissant_fingerprint(
+        new_hash, reliable, hash_reason = erddap.get_croissant_fingerprint(
             erddap_url, dataset_id,
             dap="griddap" if data_structure == "grid" else "tabledap",
         )
         prev_hash = (previous_hashes or {}).get(dataset_id)
-        if skip_unchanged and has_files and new_hash and prev_hash == new_hash:
+        if skip_unchanged and reliable and new_hash and prev_hash == new_hash:
             duration_ms = int((time.monotonic() - t0) * 1000)
             log.info(
                 f"Dataset not updated since last harvest, skipping: "
@@ -425,7 +427,11 @@ def harvest_dataset(erddap, dataset_id, previous_hashes=None, skip_unchanged=Fal
                         run_id, erddap_url, dataset_id,
                         status="skipped",
                         reason_code=NO_PROFILES_FOUND,
-                        error_message="Dataset passed compliance but feature extraction returned no rows",
+                        error_message=dataset.no_features_reason or (
+                            f"Dataset passed compliance but no {feature_kind} "
+                            "were left after extraction (see warnings for "
+                            "removed features)"
+                        ),
                         duration_ms=duration_ms,
                         query_urls=dataset.queried_urls,
                         warnings=dataset.warnings.to_json(),
@@ -449,9 +455,12 @@ def harvest_dataset(erddap, dataset_id, previous_hashes=None, skip_unchanged=Fal
                 if n_hidden:
                     dataset.warnings.add(
                         FEATURES_HIDDEN,
-                        f"{n_hidden} of {len(df_features)} features span more than "
-                        f"{POINT_THRESHOLD_M} m and are hidden from the map "
-                        "(still searchable via geospatial filters).",
+                        f"{n_hidden} of {len(df_features)} features are not drawn "
+                        "as map markers: their latitude/longitude bounding box "
+                        f"spans more than {POINT_THRESHOLD_M} m (a moving platform "
+                        "or a feature id shared across sites), so no single point "
+                        "represents them. They still count in the map's coverage "
+                        "cells and geospatial search.",
                         count=n_hidden,
                     )
             return DatasetHarvestResult(
@@ -479,7 +488,7 @@ def harvest_dataset(erddap, dataset_id, previous_hashes=None, skip_unchanged=Fal
                 run_id, erddap_url, dataset_id,
                 status="skipped",
                 reason_code=compliance_checker.failure_reason_code,
-                error_message=getattr(compliance_checker, "failure_details", None),
+                error_message=compliance_checker.failure_details,
                 duration_ms=duration_ms,
                 query_urls=dataset.queried_urls,
                 warnings=dataset.warnings.to_json(),
@@ -506,20 +515,20 @@ def harvest_dataset(erddap, dataset_id, previous_hashes=None, skip_unchanged=Fal
             skipped_reason_code=HTTP_ERROR,
             message=f"{detail} harvesting {dataset_id}",
         ) from e
-    except ResponseTooLargeError as e:
+    except DatasetDataError as e:
         duration_ms = int((time.monotonic() - t0) * 1000)
-        log.error("Response too large: %s", e)
+        log.error("%s: %s", e.reason_code, e)
         raise DatasetHarvestError(
             attempt=_build_attempt(
                 run_id, erddap_url, dataset_id,
                 status="error",
-                reason_code=RESPONSE_TOO_LARGE,
+                reason_code=e.reason_code,
                 error_message=str(e),
                 duration_ms=duration_ms,
                 query_urls=_attempt_urls(erddap_url, dataset, dataset_id),
             ),
-            skipped_reason_code=RESPONSE_TOO_LARGE,
-            message=f"Response too large harvesting {dataset_id}: {e}",
+            skipped_reason_code=e.reason_code,
+            message=f"{e.reason_code} harvesting {dataset_id}: {e}",
         ) from e
     except Exception as e:
         duration_ms = int((time.monotonic() - t0) * 1000)
@@ -551,13 +560,13 @@ def _erddap_task_run_name():
 
 @task(task_run_name=_erddap_task_run_name)
 def harvest_erddap(erddap_url, limit_dataset_ids=None, cache_requests=False,
-                   run_id=None, skip_unchanged=False):
+                   run_id=None, skip_unchanged=False, ckan_ids=None):
     """Prefect task wrapper for ERDDAPHarvester.
 
     A @task, not a subflow, so servers harvest concurrently via .submit().
     """
     harvester = ERDDAPHarvester(
         erddap_url, limit_dataset_ids, cache_requests,
-        run_id=run_id, skip_unchanged=skip_unchanged,
+        run_id=run_id, skip_unchanged=skip_unchanged, ckan_ids=ckan_ids,
     )
     return harvester.harvest()

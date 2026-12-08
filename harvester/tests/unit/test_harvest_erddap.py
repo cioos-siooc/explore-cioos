@@ -5,7 +5,10 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 from cde_harvester.core.errors import (
     CDM_DATA_TYPE_UNSUPPORTED,
+    EMPTY_VARIABLE,
     HTTP_ERROR,
+    NO_PROFILES_FOUND,
+    EmptyVariableError,
 )
 from cde_harvester.sources.erddap.harvester import harvest_erddap
 from conftest import (
@@ -27,8 +30,8 @@ def _make_erddap_mock(datasets: list[tuple], domain: str = "test.erddap.com"):
     # harvest() reloads the list via get_all_datasets(), so stub the call too.
     mock_erddap.get_all_datasets.return_value = df
     mock_erddap.get_logger.return_value = __import__("logging").getLogger("test")
-    # get_croissant_fingerprint() is unpacked into (content_hash, has_files,
-    # reason); has_files=False means skip_unchanged never triggers.
+    # get_croissant_fingerprint() is unpacked into (content_hash, reliable,
+    # reason); reliable=False means skip_unchanged never triggers.
     mock_erddap.get_croissant_fingerprint.return_value = (None, False, None)
     return mock_erddap
 
@@ -103,6 +106,53 @@ class TestHarvestErddapSkipping:
         erddap_mock = _make_erddap_mock([("bad_ds", "Point")])
         result = _run_harvest(erddap_mock)
         assert (result.skipped["erddap_url"] == ERDDAP_URL.rstrip("/")).all()
+
+    def test_unsupported_cdm_type_message_lists_supported_types(self):
+        erddap_mock = _make_erddap_mock([("bad_ds", "Point")])
+        result = _run_harvest(erddap_mock)
+        message = result.attempts.query("dataset_id == 'bad_ds'")["error_message"].iloc[0]
+        assert "cdm_data_type='Point'" in message
+        assert "TimeSeries" in message
+
+    def test_no_features_attempt_carries_the_reason(self):
+        dataset = build_mock_dataset()
+        dataset.no_features_reason = "No variable has a cf_role attribute"
+        erddap_mock = _make_erddap_mock([(DATASET_ID, "TimeSeries")])
+        with (
+            patch("cde_harvester.sources.erddap.harvester.ERDDAP", return_value=erddap_mock),
+            patch(
+                "cde_harvester.sources.erddap.harvester.extract_features",
+                return_value=pd.DataFrame(),
+            ),
+        ):
+            erddap_mock.get_dataset.return_value = dataset
+            result = harvest_erddap.fn(ERDDAP_URL)
+        attempt = result.attempts.query("dataset_id == @DATASET_ID").iloc[0]
+        assert attempt["reason_code"] == NO_PROFILES_FOUND
+        assert attempt["error_message"] == "No variable has a cf_role attribute"
+
+    def test_never_filled_variable_is_an_error(self):
+        erddap_mock = _make_erddap_mock([(DATASET_ID, "TimeSeries")])
+        with (
+            patch("cde_harvester.sources.erddap.harvester.ERDDAP", return_value=erddap_mock),
+            patch(
+                "cde_harvester.sources.erddap.harvester.extract_features",
+                side_effect=EmptyVariableError("time is never filled"),
+            ),
+        ):
+            erddap_mock.get_dataset.return_value = build_mock_dataset()
+            result = harvest_erddap.fn(ERDDAP_URL)
+        attempt = result.attempts.query("dataset_id == @DATASET_ID").iloc[0]
+        assert attempt["status"] == "error"
+        assert attempt["reason_code"] == EMPTY_VARIABLE
+        assert attempt["error_message"] == "time is never filled"
+
+    def test_compliance_skip_records_its_details(self):
+        non_compliant = build_mock_dataset(ERDDAP_INFO_NO_EOVS_CSV)
+        erddap_mock = _make_erddap_mock([(DATASET_ID, "TimeSeries")])
+        result = _run_harvest(erddap_mock, dataset_mock=non_compliant)
+        message = result.attempts.query("dataset_id == @DATASET_ID")["error_message"].iloc[0]
+        assert message == "No supported variables found"
 
     def test_non_compliant_dataset_added_to_skipped(self):
         """A dataset with no EOVs should fail compliance and appear in skipped."""

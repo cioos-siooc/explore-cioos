@@ -7,7 +7,6 @@ import { renderWithProviders } from "../../../test/renderWithProviders.jsx";
 import { installMockFetch } from "../../../test/mockFetch.js";
 import { useFilters } from "../../../state/filters/FilterProvider.jsx";
 import { useMapState } from "../../../state/map/MapStateProvider.jsx";
-import { useSelection } from "../../../state/selection/SelectionProvider.jsx";
 import { useUI } from "../../../state/ui/UIProvider.jsx";
 import { defaultStartDate, defaultEndDate } from "../../config.js";
 import { polygonIsRectangle } from "../../../utilities.jsx";
@@ -33,7 +32,8 @@ describe("FilterSearch", () => {
       };
       seen.realtimeOnly = realtimeOnly;
       seen.dataLayerChoices = useMapState().dataLayerChoices;
-      seen.search = useSelection().datasetTitleSearchText;
+      seen.search = filters.searchText;
+      seen.searchIn = filters.searchIn;
       seen.draw = useMapState().drawRequest?.mode;
       seen.ring = useMapState().drawRequest?.ring;
       seen.zoom = useMapState().zoomTarget?.geometry;
@@ -94,6 +94,50 @@ describe("FilterSearch", () => {
     expect(screen.queryByTestId("filter-search-input")).toBeNull();
   });
 
+  it("leaves typeahead in a list, a list's trigger or a popup alone", async () => {
+    const user = userEvent.setup({ delay: null });
+    renderWithProviders(
+      <>
+        <button type="button" aria-haspopup="listbox">
+          Year
+        </button>
+        <div role="listbox" tabIndex={0} aria-label="Years" />
+        <div role="dialog" aria-label="Calendar">
+          <button type="button">Day</button>
+        </div>
+        <FiltersModal />
+      </>,
+      { providers: "app" },
+    );
+
+    for (const target of [
+      screen.getByRole("button", { name: "Year" }),
+      screen.getByRole("listbox"),
+      screen.getByRole("button", { name: "Day" }),
+    ]) {
+      target.focus();
+      await user.keyboard("19");
+    }
+
+    expect(screen.queryByTestId("filter-search-input")).toBeNull();
+  });
+
+  it("leaves typing in a field inside a shadow root alone", async () => {
+    const user = userEvent.setup({ delay: null });
+    renderWithProviders(<FiltersModal />, { providers: "app" });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const field = document.createElement("textarea");
+    host.attachShadow({ mode: "open" }).append(field);
+
+    field.focus();
+    await user.keyboard("abc");
+
+    expect(field).toHaveValue("abc");
+    expect(screen.queryByTestId("filter-search-input")).toBeNull();
+    host.remove();
+  });
+
   it("opens the Filters modal on its search page with Ctrl+K", async () => {
     const { seen } = await renderPalette();
     expect(seen.ui).toEqual({ showFiltersModal: true, openFilter: undefined });
@@ -103,12 +147,11 @@ describe("FilterSearch", () => {
   it("toggles a value without disturbing the list, so more can be picked", async () => {
     const { user, seen, box } = await renderPalette();
 
-    await user.type(box, "oxyg");
-    await user.keyboard("{ArrowDown}{Enter}");
+    await user.type(box, "oxyg{Enter}");
     expect(seen.oxygen).toEqual({ isSelected: true, isExcluded: false });
     expect(box).toHaveValue("oxyg");
     expect(option("Oxygen")).toHaveAttribute("data-state", "include");
-    expect(option("Oxygen")).toHaveAttribute("aria-selected", "true");
+    expect(option("Oxygen")).toHaveAttribute("data-focused", "true");
 
     await user.keyboard("{Enter}");
     expect(seen.oxygen).toEqual({ isSelected: false, isExcluded: false });
@@ -137,7 +180,7 @@ describe("FilterSearch", () => {
     await user.type(box, "carbone organique");
 
     // Named as the Filters list names it, found by its French name.
-    expect(option("Dissolved Organic Carbon")).toBeInTheDocument();
+    expect(option("Dissolved organic carbon")).toBeInTheDocument();
   });
 
   it("finds an ocean variable by its category", async () => {
@@ -240,13 +283,36 @@ describe("FilterSearch", () => {
     expect(option("CIOOS Pacific")).toBeInTheDocument();
   });
 
-  it("offers the typed text as a title search first", async () => {
+  it("offers the typed text as a title search", async () => {
     const { user, seen, box } = await renderPalette();
 
-    await user.type(box, "argo{Enter}");
+    await user.type(box, "argo");
+    await user.click(option("Titles matching “argo”"));
     expect(seen.search).toBe("argo");
-    await user.keyboard("{Enter}");
+    expect(seen.searchIn).toBe("titles");
+    await user.click(option("Titles matching “argo”"));
     expect(seen.search).toBe("");
+  });
+
+  it("offers the wider search over descriptions and keywords second", async () => {
+    const { user, seen, box } = await renderPalette();
+
+    await user.type(box, "argo");
+    await user.click(option("Titles, descriptions & keywords matching “argo”"));
+    expect(seen.search).toBe("argo");
+    expect(seen.searchIn).toBe("all");
+  });
+
+  it("offers where to search a dataset's name, not its title", async () => {
+    const { user, box } = await renderPalette();
+
+    await user.type(box, "Alpena");
+    await waitFor(() =>
+      expect(option("Titles matching “Alpena”")).toBeInTheDocument(),
+    );
+    expect(
+      options().filter((o) => o.textContent.includes("ReCON")),
+    ).toHaveLength(0);
   });
 
   it("toggles the switches and geometry layers by name", async () => {
@@ -294,7 +360,7 @@ describe("FilterSearch", () => {
 
   // GeoNames answers in place of the fixture set's empty reply, as the unit
   // network otherwise does for every term.
-  function answerRegions() {
+  function answerRegions(name = "Bay of Fundy", extra = 0) {
     const square = [
       [
         [-67, 44],
@@ -311,7 +377,7 @@ describe("FilterSearch", () => {
           type: "Feature",
           properties: {
             featureid: "fundy",
-            name: "Bay of Fundy",
+            name,
             concise: "BAY",
           },
           geometry: { type: "MultiPolygon", coordinates: [square] },
@@ -325,6 +391,15 @@ describe("FilterSearch", () => {
           },
           geometry: { type: "MultiPoint", coordinates: [[-65.5, 42.5]] },
         },
+        ...Array.from({ length: extra }, (_, n) => ({
+          type: "Feature",
+          properties: {
+            featureid: `cove-${n}`,
+            name: `Cove ${n}`,
+            concise: "BAY",
+          },
+          geometry: { type: "MultiPoint", coordinates: [[-64, 45]] },
+        })),
       ],
     };
     const fallback = globalThis.fetch;
@@ -351,17 +426,96 @@ describe("FilterSearch", () => {
     expect(seen.ui.showFiltersModal).toBe(false);
   });
 
-  it("shows a spinner in the bar while NRCan answers", async () => {
+  it("marks the bar busy and holds a places row while NRCan answers", async () => {
     answerRegions();
     const { user, box } = await renderPalette();
 
     await user.type(box, "fundy");
 
+    expect(box).toHaveAttribute("aria-busy", "true");
     expect(
       within(screen.getByTestId("filter-search")).getByRole("status"),
-    ).toHaveTextContent("Searching places…");
+    ).toHaveTextContent("Places (NRCan GeoNames)Searching places…");
     await screen.findByText("Bay of Fundy");
     expect(screen.queryByText("Searching places…")).toBeNull();
+    expect(box).toHaveAttribute("aria-busy", "false");
+  });
+
+  it("says so when NRCan fails, and stops looking busy", async () => {
+    const fallback = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input, init) =>
+        String(input).startsWith("https://geogratis.gc.ca/")
+          ? new Response("", { status: 503 })
+          : fallback(input, init),
+      ),
+    );
+    const { user, box } = await renderPalette();
+
+    await user.type(box, "fundy");
+
+    expect(
+      await within(screen.getByTestId("filter-search")).findByText(
+        "Place search (NRCan) is unavailable right now. Try again later.",
+      ),
+    ).toBeInTheDocument();
+    expect(box).toHaveAttribute("aria-busy", "false");
+  });
+
+  it("lists places after the other suggestions, and the text search last", async () => {
+    answerRegions("Pacific Ocean");
+    const { user, box } = await renderPalette();
+
+    await user.type(box, "pacific");
+    await screen.findByText("Fundian Channel");
+
+    const labels = screen
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    const firstPlace = labels.findIndex((l) => l.startsWith("Pacific"));
+    expect(labels.findIndex((l) => l.includes("CIOOS Pacific"))).toBeLessThan(
+      firstPlace,
+    );
+    const firstText = labels.findIndex((l) => l.startsWith("Titles matching"));
+    expect(labels.findIndex((l) => l.includes("Fundian Channel"))).toBeLessThan(
+      firstText,
+    );
+    expect(labels.at(-1)).toContain("Titles, descriptions & keywords");
+  });
+
+  it("leads with a place named exactly what was typed", async () => {
+    answerRegions("Pacific");
+    const { user, box } = await renderPalette();
+
+    await user.type(box, "pacific");
+    await screen.findByText("Fundian Channel");
+
+    const labels = screen
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(labels.findIndex((l) => l.startsWith("Pacific"))).toBeLessThan(
+      labels.findIndex((l) => l.includes("CIOOS Pacific")),
+    );
+  });
+
+  it("shows four of a group, and the rest when asked", async () => {
+    answerRegions("Bay of Fundy", 5);
+    const { user, box } = await renderPalette();
+
+    await user.type(box, "fundy");
+    const more = await screen.findByText("Show 3 more");
+    const places = () =>
+      screen
+        .getAllByTestId("filter-search-option")
+        .filter((o) => /Bay of Fundy|Fundian|Cove/.test(o.textContent));
+    expect(places()).toHaveLength(4);
+
+    await user.click(more);
+
+    expect(places()).toHaveLength(7);
+    expect(screen.queryByText(/Show \d+ more/)).toBeNull();
+    expect(box).toHaveFocus();
   });
 
   it("goes to a region without filtering when asked", async () => {
@@ -385,7 +539,7 @@ describe("FilterSearch", () => {
 
     await user.type(box, "fundy");
     await screen.findByText("Bay of Fundy");
-    while (!option("Bay of Fundy").matches("[aria-selected=true]"))
+    while (!option("Bay of Fundy").matches("[data-focused]"))
       await user.keyboard("{ArrowDown}");
     await user.keyboard("{Shift>}{Enter}{/Shift}");
 
@@ -466,6 +620,21 @@ describe("FilterSearch", () => {
     expect(box).toBeInTheDocument();
   });
 
+  it("shows the examples again once Clear all empties the list", async () => {
+    const { user, seen } = await renderPalette(
+      "/?eovs=oxygen&realtimeOnly=true",
+    );
+    await waitFor(() => expect(seen.oxygen?.isSelected).toBe(true));
+    await user.click(option("Oxygen"));
+    expect(seen.oxygen).toEqual({ isSelected: false, isExcluded: false });
+    expect(options()).toHaveLength(2);
+
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
+
+    expect(screen.queryAllByTestId("filter-search-option")).toHaveLength(0);
+    expect(screen.getByTestId("filter-search-help")).toBeInTheDocument();
+  });
+
   it("clears every filter when asked for by name", async () => {
     const { user, seen, box } = await renderPalette("/?eovs=oxygen");
     await waitFor(() => expect(seen.oxygen?.isSelected).toBe(true));
@@ -499,14 +668,12 @@ describe("FilterSearch", () => {
     const { user, box } = await renderPalette();
     const help = screen.getByTestId("filter-search-help");
     for (const name of [
-      "Dataset titles",
+      "Dataset titles, descriptions & keywords",
       "Dates",
       "Depths",
       "Quick filters",
       "Exclude",
-      "What",
-      "From",
-      "When & Where",
+      "Places (NRCan GeoNames)",
     ])
       expect(within(help).getByText(name)).toBeInTheDocument();
 
@@ -552,6 +719,25 @@ describe("FilterSearch", () => {
     expect(seen.depth).toEqual([200, 12000]);
   });
 
+  it("applies a typed bounding box or wkt polygon as the area filter", async () => {
+    const { user, seen, box } = await renderPalette();
+
+    await user.type(box, "-130, 48, -120, 55");
+    expect(options()[0]).toHaveTextContent("Box: W -130, S 48, E -120, N 55");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(seen.draw).toBe("shape"));
+    expect(polygonIsRectangle(seen.ring)).toBe(true);
+    expect(seen.zoom.coordinates[0]).toEqual(seen.ring);
+
+    await user.keyboard("{Control>}k{/Control}");
+    const reopened = await screen.findByTestId("filter-search-input");
+    await user.click(reopened);
+    await user.paste("POLYGON((-130 48, -120 50, -125 55, -130 48))");
+    expect(options()[0]).toHaveTextContent("Polygon of 3 points");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(seen.ring).toHaveLength(4));
+  });
+
   it("suggests a time range while it is still being typed", async () => {
     const { user, box } = await renderPalette();
 
@@ -568,6 +754,37 @@ describe("FilterSearch", () => {
     expect(option("Oxygen")).toHaveTextContent(
       "The amount of dissolved oxygen in seawater.",
     );
+  });
+
+  it("finds a variable by its definition, above the title search", async () => {
+    const { user, seen, box } = await renderPalette();
+
+    await user.type(box, "dissolved oxygen");
+
+    const labels = options().map((o) => o.textContent);
+    expect(labels[0]).toContain("Oxygen");
+    expect(labels.at(-1)).toContain("Titles, descriptions & keywords");
+    await user.keyboard("{Enter}");
+    expect(seen.oxygen).toEqual({ isSelected: true, isExcluded: false });
+  });
+
+  it("offers the closest variable when only the title search matches", async () => {
+    const { user, seen, box } = await renderPalette();
+
+    await user.type(box, "dissolved oxygen levels");
+
+    expect(options()[0]).toHaveTextContent("Closest variable: Oxygen");
+    expect(options()[1]).toHaveTextContent("Titles matching");
+    await user.keyboard("{ArrowDown}{ArrowUp}{Enter}");
+    expect(seen.oxygen).toEqual({ isSelected: true, isExcluded: false });
+  });
+
+  it("offers no closest variable when nothing resembles one", async () => {
+    const { user, box } = await renderPalette();
+
+    await user.type(box, "argo float");
+
+    expect(screen.queryByText(/Closest variable/)).toBeNull();
   });
 
   it("empties the box on Escape, and closes on the next", async () => {

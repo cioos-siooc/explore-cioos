@@ -55,6 +55,7 @@
 }
 
 .filtersModal .filtersModalTitleHeading {
+  margin: 0;
   font-family: var(--cioos-font-display);
   font-weight: 600;
   font-size: var(--cioos-font-size-lg);
@@ -62,24 +63,41 @@
   color: var(--cioos-navy);
 }
 
-.filtersModal .filtersModalTitleCounter {
+.filtersModal .filtersModalTitleSeparator {
+  flex: 0 0 auto;
+  color: var(--cioos-ink-60);
+}
+
+.filtersModal .filtersModalTitleCrumb {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filtersModal .filtersModalTitleCounter,
+.downloadModalTitleCounter {
   display: inline-flex;
   align-items: center;
-  padding: 1px 8px;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 1.8em;
+  height: 1.8em;
+  padding: 0 0.55em;
   border-radius: var(--cioos-radius-pill);
   background-color: var(--cioos-navy);
   color: var(--cioos-white);
   font-size: var(--cioos-font-size-xs);
   font-weight: 700;
-  line-height: 1.6;
+  line-height: 1;
+
+  /* Digits have no descenders; without the trim they sit above centre. */
+  text-box: trim-both cap alphabetic;
   white-space: nowrap;
 }
 
 .filtersModal .filtersModalTitleSubtitle {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-family: var(--cioos-font-body);
   font-size: var(--cioos-font-size-sm);
   font-weight: 400;
@@ -98,7 +116,7 @@
   font: inherit;
   font-size: var(--cioos-font-size-sm);
   font-weight: 700;
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
   cursor: pointer;
 }
 
@@ -159,24 +177,12 @@
 }
 
 .downloadModalTitleHeading {
+  margin: 0;
   font-family: var(--cioos-font-display);
   font-weight: 600;
   font-size: var(--cioos-font-size-lg);
   line-height: 1.2;
   color: var(--cioos-navy);
-}
-
-.downloadModalTitleCounter {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 8px;
-  border-radius: var(--cioos-radius-pill);
-  background-color: var(--cioos-navy);
-  color: var(--cioos-white);
-  font-size: var(--cioos-font-size-xs);
-  font-weight: 700;
-  line-height: 1.6;
-  white-space: nowrap;
 }
 
 .downloadModalTitleSubtitle {
@@ -227,28 +233,6 @@
   padding-bottom: var(--cioos-space-sm);
 }
 
-.coverageToolbarNotes {
-  flex: 1 1 320px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: var(--cioos-font-size-sm);
-  color: var(--cioos-ink-80);
-}
-
-.coverageToolbarNote {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  line-height: 1.35;
-}
-
-.coverageToolbarNote svg {
-  flex: 0 0 auto;
-  margin-top: 2px;
-  color: var(--cioos-info);
-}
-
 .coverageToolbarControls {
   display: flex;
   align-items: center;
@@ -256,8 +240,35 @@
 }
 
 .coverageToolbarLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   font-size: var(--cioos-font-size-sm);
   color: var(--cioos-ink-60);
+}
+
+/* How to read the bars for the value chosen beside it; the glyph the legend
+   uses for the same kind of note. */
+.coverageNoteButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  margin: -4px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--cioos-info);
+  cursor: pointer;
+}
+
+.coverageNoteButton:hover {
+  background-color: var(--cioos-surface-2);
+}
+
+.coverageNoteButton:focus-visible {
+  outline: none;
+  box-shadow: var(--cioos-focus);
 }
 
 /* Each option carries a description line, so the menu wraps. */
@@ -440,7 +451,7 @@
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
     gap: 2px var(--cioos-space-sm);
-    flex: 1 1 300px;
+    flex: 1 1 auto;
   }
 
   .coverageToolbarLabel {

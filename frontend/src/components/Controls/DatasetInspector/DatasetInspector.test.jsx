@@ -5,10 +5,17 @@ import userEvent from "@testing-library/user-event";
 
 import { renderWithProviders } from "../../../test/renderWithProviders.jsx";
 import { installMockFetch } from "../../../test/mockFetch.js";
+import { MOBILE_WIDTH, setViewportWidth } from "../../../test/viewport.js";
 import DatasetInspector from "./DatasetInspector.jsx";
 import { useFilters } from "../../../state/filters/FilterProvider.jsx";
 import { useUI } from "../../../state/ui/UIProvider.jsx";
 import { useSelection } from "../../../state/selection/SelectionProvider.jsx";
+
+// Plotly needs a real canvas, and its chunk is slow enough to import under a
+// loaded test run to time out unrelated assertions.
+vi.mock("../CoverageHistogramPlot/CoverageHistogramPlot.jsx", () => ({
+  default: () => <div data-testid="time-distribution-plot" />,
+}));
 
 // pk 2337 / "Chicago Park District" / "mooring" match the catalog fixtures
 // FilterProvider loads (e2e/fixtures/api/*.json). `dataset` is passed directly
@@ -96,14 +103,17 @@ describe("DatasetInspector", () => {
   it("shows ocean variables, geometry, platform and where to get the data", async () => {
     await renderReady();
     expect(await screen.findByText("Oxygen")).toBeInTheDocument();
-    expect(screen.getByText("subSurfaceTemperature")).toBeInTheDocument();
+    expect(screen.getByText("Subsurface temperature")).toBeInTheDocument();
     // TimeSeries maps to the "Time series" data-layer label.
     expect(screen.getByText("Time series")).toBeInTheDocument();
     expect(screen.getByText("Mooring")).toBeInTheDocument();
     const erddapLink = await screen.findByRole("link", {
       name: /Data access form/,
     });
-    expect(erddapLink).toHaveAttribute("href", DATASET.erddap_url);
+    expect(erddapLink).toHaveAttribute(
+      "href",
+      "https://erddap.example/en/tabledap/foo.html",
+    );
   });
 
   it("links an OBIS dataset to OBIS and to the CKAN record the harvest matched", async () => {
@@ -121,7 +131,10 @@ describe("DatasetInspector", () => {
     ).toHaveAttribute("href", "https://obis.org/dataset/obis-uuid");
     expect(
       screen.getByRole("link", { name: /CIOOS catalogue record/ }),
-    ).toHaveAttribute("href", ckanUrl);
+    ).toHaveAttribute(
+      "href",
+      "https://catalogue.cioos.ca/en/dataset/ckan-obis-1",
+    );
   });
 
   it("shows no CKAN link for an OBIS dataset the harvest matched to none", async () => {
@@ -140,9 +153,11 @@ describe("DatasetInspector", () => {
     await renderReady();
     await screen.findByText("Oxygen");
     for (const value of ["Oxygen"]) {
+      // A chip with a definition is a focusable tooltip target, which is a
+      // button, but never a pressable filter toggle.
       const chip = screen.getByText(value);
       expect(chip).toHaveClass("metadataChip");
-      expect(chip.closest("button")).toBeNull();
+      expect(chip).not.toHaveAttribute("aria-pressed");
     }
     expect(screen.queryAllByTestId("filter-option")).toHaveLength(0);
   });
@@ -154,7 +169,11 @@ describe("DatasetInspector", () => {
 
     await user.click(button);
     await waitFor(() => expect(button).toHaveAttribute("aria-pressed", "true"));
-    expect(button).toHaveTextContent("Added");
+    expect(button).toHaveTextContent("In your download");
+    expect(button).toHaveAttribute(
+      "title",
+      expect.stringContaining("1 dataset selected"),
+    );
     expect(screen.getByTestId("download-modal-open")).toHaveTextContent(
       "false",
     );
@@ -194,25 +213,102 @@ describe("DatasetInspector", () => {
     );
   });
 
-  it("links the source records under the title", async () => {
+  describe("widened (?wide=1)", () => {
+    const stubRecords = () => {
+      const fixtureFetch = globalThis.fetch;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input) =>
+          String(input).includes("/datasetRecordsList?")
+            ? new Response(
+                JSON.stringify({ profiles: [{ profile_id: "station-7" }] }),
+                {
+                  status: 200,
+                  headers: { "content-type": "application/json" },
+                },
+              )
+            : fixtureFetch(input),
+        ),
+      );
+    };
+
+    it("shows metadata and data side by side, without tabs", async () => {
+      stubRecords();
+      await renderReady({ url: "/?wide=1" });
+      expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+      const metadata = screen.getByRole("region", { name: "Metadata" });
+      const data = screen.getByRole("region", { name: "Data" });
+      expect(metadata).toBeVisible();
+      expect(data).toBeVisible();
+      // Scoped: the record card in Data also tags its EOVs ("Oxygen").
+      expect(await within(metadata).findByText("Oxygen")).toBeVisible();
+      expect(await within(data).findByText("station-7")).toBeVisible();
+    });
+
+    it("keeps the tabs on a phone, where the page is already full-screen", async () => {
+      setViewportWidth(MOBILE_WIDTH);
+      await renderReady({ url: "/?wide=1" });
+      expect(screen.getByRole("tablist")).toBeInTheDocument();
+    });
+
+    it("returns to the sidebar when a record is shown on the map", async () => {
+      stubRecords();
+      const { user } = await renderReady({ url: "/?wide=1" });
+      const card = (await screen.findByText("station-7")).closest(".listCard");
+      await user.click(
+        within(card).getByRole("button", { name: /Show on map/ }),
+      );
+      await waitFor(() =>
+        expect(window.location.search).not.toContain("wide="),
+      );
+      expect(screen.getByTestId("mapped-record")).toHaveTextContent(
+        "station-7",
+      );
+    });
+  });
+
+  it("offers the source beside Add, naming its host on hover", async () => {
     await renderReady({
       dataset: { ...DATASET, ckan_url: "https://catalogue.cioos.ca/dataset/x" },
     });
-    expect(screen.getByRole("link", { name: /ERDDAP/ })).toHaveAttribute(
+    const source = screen.getByRole("link", { name: /^Open in ERDDAP™/ });
+    expect(source).toHaveAttribute(
       "href",
-      DATASET.erddap_url,
+      "https://erddap.example/en/tabledap/foo.html",
     );
-    expect(screen.getByRole("link", { name: /Catalog/ })).toHaveAttribute(
-      "href",
-      "https://catalogue.cioos.ca/dataset/x",
+    expect(source).toHaveAttribute(
+      "title",
+      expect.stringContaining("erddap.example"),
     );
+  });
+
+  it("links the CIOOS catalogue record beside Zoom when the dataset has one", async () => {
+    await renderReady({
+      dataset: { ...DATASET, ckan_url: "https://catalogue.cioos.ca/dataset/x" },
+    });
+    expect(
+      screen.getByRole("link", { name: "CIOOS catalogue" }),
+    ).toHaveAttribute("href", "https://catalogue.cioos.ca/en/dataset/x");
+  });
+
+  it("falls back to the catalogue record for a dataset with no server", async () => {
+    await renderReady({
+      dataset: {
+        ...DATASET,
+        erddap_url: null,
+        ckan_url: "https://catalogue.cioos.ca/dataset/x",
+      },
+    });
+    expect(
+      screen.getByRole("link", { name: /^Open in the CIOOS catalogue/ }),
+    ).toHaveAttribute("href", "https://catalogue.cioos.ca/en/dataset/x");
   });
 
   it("shows the no-features message once the (empty) feature list has loaded", async () => {
     await renderReady();
     await waitFor(() =>
       expect(
-        screen.getByText("No features match your search."),
+        screen.getByText("No records match your search."),
       ).toBeInTheDocument(),
     );
   });
@@ -239,9 +335,9 @@ describe("DatasetInspector", () => {
     const { user } = await renderReady();
     await openData();
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The features could not be loaded.");
+    expect(alert).toHaveTextContent("The records could not be loaded.");
     expect(
-      screen.queryByText("No features match your search."),
+      screen.queryByText("No records match your search."),
     ).not.toBeInTheDocument();
 
     failing = false;
@@ -249,11 +345,28 @@ describe("DatasetInspector", () => {
     expect(await screen.findByText("station-7")).toBeInTheDocument();
   });
 
-  it("falls back to the generic Feature ID label when the dataset names no cf_role variable", async () => {
+  it("charts the dataset's time distribution under the active filters, on Data only", async () => {
+    await renderReady({ query: "depthMax=50" });
+    const histogramUrls = () =>
+      fetch.mock.calls
+        .map(([url]) => String(url))
+        .filter((url) => url.includes("/coverageHistogram?"));
+    expect(histogramUrls()).toEqual([]);
+
+    await openData();
+    expect(
+      await screen.findByTestId("time-distribution-plot"),
+    ).toBeInTheDocument();
+    const params = new URL(histogramUrls()[0]).searchParams;
+    expect(params.get("datasetPKs")).toBe(String(DATASET.pk));
+    expect(params.get("depthMax")).toBe("50");
+  });
+
+  it("falls back to the generic Record ID label when the dataset names no cf_role variable", async () => {
     await renderReady();
     await waitFor(() =>
       expect(document.querySelector(".recordIdCaption")).toHaveTextContent(
-        "Feature ID",
+        "Record ID",
       ),
     );
   });
@@ -265,7 +378,8 @@ describe("DatasetInspector", () => {
     expect(returnToList).toHaveBeenCalledTimes(1);
 
     returnToList.mockClear();
-    await user.click(screen.getByPlaceholderText("Search table"));
+    await openData();
+    await user.click(screen.getByPlaceholderText("Search records"));
     await user.keyboard("{Backspace}");
     expect(returnToList).not.toHaveBeenCalled();
   });
@@ -284,6 +398,12 @@ describe("DatasetInspector", () => {
       vi.stubGlobal(
         "fetch",
         vi.fn(async (input) => {
+          if (String(input).includes("/trajectories/platforms")) {
+            return new Response(
+              JSON.stringify([{ trajectory_id: "cruise-a", n_points: 1234 }]),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
           if (String(input).includes("/trajectories/passes")) {
             passesUrls.push(new URL(String(input)));
             return new Response(
@@ -322,6 +442,12 @@ describe("DatasetInspector", () => {
       expect(screen.getAllByText("cruise-b")).toHaveLength(1);
     });
 
+    it("carries each trajectory's track fixes on its card", async () => {
+      await renderReady({ dataset: TRAJECTORY_DATASET });
+      const card = (await screen.findByText("cruise-a")).closest(".listCard");
+      expect(await within(card).findByText("1,234")).toBeInTheDocument();
+    });
+
     it("Show on map draws that trajectory's track, and clears it again, without opening the preview", async () => {
       const setInspectRecordID = vi.fn();
       const { user } = await renderReady({
@@ -358,11 +484,11 @@ describe("DatasetInspector", () => {
       expect(screen.getByTestId("drawn-track")).toHaveTextContent("none");
     });
 
-    it("asks for no passes without a selected area", async () => {
+    it("asks for no passes without an area", async () => {
       await renderReady({ dataset: TRAJECTORY_DATASET });
       await screen.findByText("cruise-a");
       expect(passesUrls).toHaveLength(0);
-      expect(screen.queryByText("In selected area")).not.toBeInTheDocument();
+      expect(screen.queryByText("In the area")).not.toBeInTheDocument();
     });
 
     it("lists when each trajectory was in the clicked area, pinned first", async () => {
@@ -384,7 +510,7 @@ describe("DatasetInspector", () => {
       expect(ids).toEqual(["cruise-a", "cruise-b"]);
       expect(
         screen.getByText(
-          "1 trajectory passed through the selected area. Click a period on its card to plot that period's data.",
+          "1 trajectory passed through the area. Click a period on its card to plot that period's data.",
         ),
       ).toBeInTheDocument();
 
@@ -477,5 +603,123 @@ describe("DatasetInspector", () => {
       await renderReady({ dataset: { ...DATASET, source_type: "obis" } });
       expect(seenTips()).toEqual([]);
     });
+  });
+});
+
+describe("DatasetInspector facts sheet", () => {
+  beforeEach(() => {
+    installMockFetch();
+  });
+
+  const stubRecordsResponse = (body) => {
+    const fixtureFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input) =>
+        String(input).includes("/datasetRecordsList?")
+          ? new Response(JSON.stringify(body), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            })
+          : fixtureFetch(input),
+      ),
+    );
+  };
+
+  const factFor = (label) =>
+    screen.getByText(label, { selector: "dt" }).parentElement;
+
+  it("leads with the period and depth the records measured, rounded", async () => {
+    stubRecordsResponse({
+      time_min: "2007-09-28T22:39:49Z",
+      time_max: "2007-10-04T12:52:08Z",
+      depth_min: 1.9791,
+      depth_max: 691.5805,
+      profiles: [{ profile_id: "cast-1" }],
+    });
+    await renderReady({ dataset: { ...DATASET, days: 7 } });
+    await waitFor(() =>
+      expect(factFor("Time period")).toHaveTextContent(
+        "2007-09-28 – 2007-10-04",
+      ),
+    );
+    expect(factFor("Depth")).toHaveTextContent("2 – 692 m");
+    expect(factFor("Days of data")).toHaveTextContent("7 days");
+    expect(
+      screen.queryByText("from the catalogue record"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not read an OBIS dataset's all-zero depths as the surface", async () => {
+    stubRecordsResponse({
+      time_min: "2013-07-13T00:00:00Z",
+      time_max: "2024-11-04T00:00:00Z",
+      depth_min: 0,
+      depth_max: 0,
+      profiles: [{ profile_id: null }],
+    });
+    await renderReady({
+      dataset: { ...DATASET, source_type: "obis", dataset_id: "obis-uuid" },
+    });
+    await waitFor(() =>
+      expect(factFor("Time period")).toHaveTextContent("2013-07-13"),
+    );
+    expect(screen.queryByText("0 m")).not.toBeInTheDocument();
+  });
+
+  it("counts a trajectory's tracks, not the hex cells they cross", async () => {
+    await renderReady({
+      dataset: {
+        ...DATASET,
+        cdm_data_type: "Trajectory",
+        profiles_count: 36,
+        n_profiles: 1,
+      },
+    });
+    expect(factFor("Tracks")).toHaveTextContent("1 track");
+  });
+
+  it("names the stations a filter left out of the count", async () => {
+    await renderReady({
+      dataset: { ...DATASET, profiles_count: 3, n_profiles: 10 },
+    });
+    expect(factFor("Locations")).toHaveTextContent("3 of 10 locations");
+  });
+
+  it("leaves an unknown platform blank rather than stating it", async () => {
+    await renderReady({ dataset: { ...DATASET, platform: "unknown" } });
+    expect(factFor("Platform")).toHaveTextContent("—");
+  });
+
+  it("moves between the Metadata and Data tabs with the arrow keys", async () => {
+    const { user } = await renderReady();
+    const metadata = screen.getByRole("tab", { name: "Metadata" });
+    const data = screen.getByRole("tab", { name: "Data" });
+    expect(data).toHaveAttribute("tabindex", "-1");
+
+    metadata.focus();
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() => expect(data).toHaveAttribute("aria-selected", "true"));
+    expect(data).toHaveFocus();
+    expect(data).toHaveAttribute("tabindex", "0");
+
+    await user.keyboard("{Home}");
+    await waitFor(() =>
+      expect(metadata).toHaveAttribute("aria-selected", "true"),
+    );
+    expect(metadata).toHaveFocus();
+  });
+
+  it("previews a single unnamed series under the empty record id", async () => {
+    stubRecordsResponse({ profiles: [{ profile_id: null }] });
+    const setInspectRecordID = vi.fn();
+    const { user } = await renderReady({ setInspectRecordID });
+    await openData();
+    expect(
+      await screen.findByText(/a single unnamed series/),
+    ).toBeInTheDocument();
+    expect(document.querySelector(".recordIdCaption")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /Show data/ }));
+    expect(setInspectRecordID).toHaveBeenCalledWith("");
   });
 });

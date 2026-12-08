@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import isEmpty from "lodash-es/isEmpty";
 
 import { server } from "../../config.js";
+import { ERDDAP_FORMATS } from "../../downloadLinks.js";
 import reportError from "../reportError.js";
 import {
   defaultStartDate,
@@ -24,6 +25,11 @@ import { useSelection } from "../selection/SelectionProvider.jsx";
 import { usePersistentState } from "../usePersistentState.js";
 
 const DownloadContext = createContext();
+
+// The formats the packaged download is written in, per source: OBIS
+// occurrences are a flat table, with no ODV or CF-DSG rendition.
+export const PACKAGE_FORMATS = Object.keys(ERDDAP_FORMATS);
+export const OBIS_FORMATS = ["csv", "parquet"];
 
 const FAILURE_TEXT_KEYS = {
   network: "submissionStateTextFailedNetwork",
@@ -51,6 +57,8 @@ export default function DownloadProvider({ children }) {
   const [filterDownloadByTime, setFilterDownloadByTime] = useState(false);
   const [filterDownloadByDepth, setFilterDownloadByDepth] = useState(false);
   const [filterDownloadByPolygon, setFilterDownloadByPolygon] = useState(false);
+  const [packageFormat, setPackageFormat] = useState("csv");
+  const [obisFormat, setObisFormat] = useState("csv");
 
   const emailValid = validateEmail(email);
   const polygonFilterActive = !isEmpty(polygon);
@@ -122,7 +130,8 @@ export default function DownloadProvider({ children }) {
     submitRequest();
   }
 
-  function submitRequest() {
+  // The selection as the package queue reads it.
+  function downloadQuery(pks) {
     const downloadQuery = { ...query };
     if (
       (startDate !== defaultStartDate || endDate !== defaultEndDate) &&
@@ -140,13 +149,20 @@ export default function DownloadProvider({ children }) {
     }
     // A Datasets filter already writes datasetPKs; applyDatasetPKs replaces it,
     // because a repeated key reaches the API as an array and 500s.
-    let url = `${server}/download?${applyDatasetPKs(
+    let queryString = `${applyDatasetPKs(
       createDataFilterQueryString(downloadQuery),
-      pointsToDownload.map((point) => point.pk),
-    )}&lang=${i18n.language}`;
+      pks,
+    )}&lang=${i18n.language}&format=${packageFormat}&obisFormat=${obisFormat}`;
     if (polygon && filterDownloadByPolygon) {
-      url += `&polygon=${JSON.stringify(polygon)}`;
+      queryString += `&polygon=${JSON.stringify(polygon)}`;
     }
+    return queryString;
+  }
+
+  function submitRequest() {
+    const url = `${server}/download?${downloadQuery(
+      pointsToDownload.map((point) => point.pk),
+    )}`;
     // The address goes in the body: a URL is written to access logs and
     // recorded by Sentry's request tracing, and a body is not.
     fetch(url, {
@@ -185,6 +201,10 @@ export default function DownloadProvider({ children }) {
     filterDownloadByPolygon,
     setFilterDownloadByPolygon,
     polygonFilterActive,
+    packageFormat,
+    setPackageFormat,
+    obisFormat,
+    setObisFormat,
     handleEmailChange,
     handleSubmission,
   };

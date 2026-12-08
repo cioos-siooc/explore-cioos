@@ -12,6 +12,7 @@ DATASET_ARRAY_DTYPES = {
     "organization_pks": ARRAY(INTEGER),
     "obis_nodes": ARRAY(TEXT),
     "declared_eovs": ARRAY(TEXT),
+    "ckan_sources": ARRAY(TEXT),
     "table_variables": JSONB,
     "grid_variables": JSONB,
     "grid_dimensions": JSONB,
@@ -135,6 +136,7 @@ class DatasetSchema(pa.DataFrameModel):
     dataset_id: Series[str]
     cdm_data_type: Series[str] = pa.Field(nullable=True)
     platform: Series[str] = pa.Field(nullable=True)
+    platform_category: Series[str] = pa.Field(nullable=True)
     eovs: Series[object]
     organizations: Series[object]
     n_profiles: Series[float] = pa.Field(nullable=True)
@@ -163,6 +165,8 @@ class DatasetSchema(pa.DataFrameModel):
     grid_dimensions: Series[object] = pa.Field(nullable=True)
     wms_url: Series[str] = pa.Field(nullable=True)
     metadata: Series[object] = pa.Field(nullable=True)  # dict -> jsonb
+    cdm_altitude_proxy: Series[str] = pa.Field(nullable=True)
+    archive_url: Series[str] = pa.Field(nullable=True)
 
     class Config:
         coerce = True

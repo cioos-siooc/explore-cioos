@@ -1,9 +1,10 @@
 /*
  * Ocean-first basemap: EMODnet bathymetry for the world view handing over to
  * Esri imagery at z10, under an OpenFreeMap vector overlay (rivers,
- * boundaries, FR/EN labels). No API keys; all endpoints are CORS-open.
+ * boundaries, FR/EN labels). No API keys.
  *
- * Map.jsx inserts data layers below FIRST_LABEL_LAYER_ID so labels stay on top.
+ * Map.jsx inserts data layers below POLAR_CAPS_LAYER_ID so the caps and labels
+ * stay on top.
  */
 
 import { server } from "../../config";
@@ -11,25 +12,76 @@ import {
   basemapHandoffEndZoom,
   basemapHandoffStartZoom,
   basemapPrewarmZoom,
+  bathymetryPalettes,
   bathymetryFadeInZoom,
   bathymetryFullZoom,
+  bathymetryPrewarmZoom,
+  defaultBathymetryPalette,
 } from "../config.js";
 
 const OFM_TILEJSON = "https://tiles.openfreemap.org/planet";
 const OFM_GLYPHS =
   "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
 
-const EMODNET_TILES =
-  "https://tiles.emodnet-bathymetry.eu/2020/baselayer/web_mercator/{z}/{x}/{y}.png";
+// Re-encoded as WebP and cached by web-api/routes/emodnet.js: upstream's PNGs
+// were the slowest tiles on the map.
+const EMODNET_TILES = `${server}/emodnet/{z}/{x}/{y}.webp`;
 
 // Esri tile REST convention is {z}/{y}/{x} (y before x), unlike XYZ schemes.
 const ESRI_IMAGERY_TILES =
   "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 
-// CHS allowlists request origins exactly (403ing the CORS preflight too), and
-// MapLibre always sends an Origin, so these go through web-api/routes/nonna.js.
-const NONNA_100_TILES = `${server}/nonna/100/{z}/{x}/{y}.png`;
-const NONNA_10_TILES = `${server}/nonna/10/{z}/{x}/{y}.png`;
+// NONNA 10 as Terrarium DEM tiles re-encoded from CHS's WCS by
+// web-api/routes/nonna.js, so the ramp below is ours, not baked in.
+const NONNA_DEM_TILES = `${server}/nonna/{z}/{x}/{y}.png`;
+// What a transparent Terrarium pixel decodes to: no sounding.
+const NONNA_NODATA_ELEVATION = -32768;
+
+// Elevations are negative below chart datum; the palettes are listed by depth.
+export function nonnaColorRamp(palette) {
+  const stops = [...bathymetryPalettes[palette]]
+    .reverse()
+    .flatMap(({ depth, color }) => [-depth, color]);
+  return [
+    "interpolate",
+    ["linear"],
+    ["elevation"],
+    NONNA_NODATA_ELEVATION,
+    "rgba(0, 0, 0, 0)",
+    // Nothing real lies between the sentinel and the deepest stop.
+    NONNA_NODATA_ELEVATION + 1,
+    stops[1],
+    ...stops,
+  ];
+}
+
+const NONNA_HILLSHADE_PAINT = {
+  // Hillshade has no opacity; fading its colours does the same job.
+  "hillshade-shadow-color": [
+    "interpolate",
+    ["linear"],
+    ["zoom"],
+    bathymetryFadeInZoom,
+    "rgba(0, 0, 0, 0)",
+    bathymetryFullZoom,
+    "rgba(0, 20, 40, 0.6)",
+  ],
+  "hillshade-highlight-color": [
+    "interpolate",
+    ["linear"],
+    ["zoom"],
+    bathymetryFadeInZoom,
+    "rgba(255, 255, 255, 0)",
+    bathymetryFullZoom,
+    "rgba(255, 255, 255, 0.35)",
+  ],
+  "hillshade-accent-color": "rgba(0, 0, 0, 0)",
+  // Seabed slopes are gentle; the 0.5 default barely shows.
+  "hillshade-exaggeration": 1,
+};
+
+const EMODNET_ATTRIBUTION =
+  '<a href="https://doi.org/10.12770/386fe2aa-84c4-4cea-9e22-fcba4d5f2e75">EMODnet Bathymetry World Base Layer v1</a> © <a href="https://emodnet.ec.europa.eu/en/bathymetry">EMODnet Bathymetry Consortium</a> (EMODnet DTM, GEBCO 2019)';
 
 const CHS_ATTRIBUTION =
   'Bathymetry © <a href="https://www.charts.gc.ca/data-gestion/index-eng.html">Canadian Hydrographic Service</a> (NONNA)';
@@ -43,9 +95,33 @@ export const LABEL_LAYER_IDS = [
   "label-water-line",
   "label-place",
 ];
-// Anchor for every data layer Map.js adds: insert *before* this id so data
-// renders under the labels.
-export const FIRST_LABEL_LAYER_ID = "label-waterway";
+// Past ±85.05° the globe has no tiles and MapLibre stretches each edge tile to
+// the pole. A fill touching the tile edge gets the same pole wedges, so these
+// bands paint the caps instead. Also the anchor Map.jsx inserts every data layer
+// before: data cells on the edge would wedge over the caps. Globe only: on the
+// flat map they'd be a strip along the world's edge.
+export const POLAR_CAPS_LAYER_ID = "polar-caps";
+const POLAR_CAP_EDGE_LAT = 85;
+const polarCapBand = (fromLat, toLat) => [
+  [
+    [-180, fromLat],
+    [180, fromLat],
+    [180, toLat],
+    [-180, toLat],
+    [-180, fromLat],
+  ],
+];
+const POLAR_CAPS = {
+  type: "Feature",
+  properties: {},
+  geometry: {
+    type: "MultiPolygon",
+    coordinates: [
+      polarCapBand(POLAR_CAP_EDGE_LAT, 90),
+      polarCapBand(-90, -POLAR_CAP_EDGE_LAT),
+    ],
+  },
+};
 
 export function getLabelTextField(lang) {
   return ["coalesce", ["get", `name:${lang}`], ["get", "name"]];
@@ -88,7 +164,11 @@ const WATER_LABEL_PAINT = {
   "text-halo-width": 1.5,
 };
 
-export function buildBasemapStyle(lang = "en") {
+export function buildBasemapStyle(
+  lang = "en",
+  bathymetryPalette = defaultBathymetryPalette,
+  projection = "mercator",
+) {
   const layers = [
     {
       id: "background",
@@ -169,52 +249,38 @@ export function buildBasemapStyle(lang = "en") {
         "raster-saturation": -0.15,
       },
     },
-    // NONNA is transparent over land and where CHS has no soundings, so it can
-    // lie straight over the imagery (MapLibre can't clip a raster to water).
-    // NONNA 10 draws over NONNA 100; they share one colour ramp, so the stack
-    // only smooths the 100 m blockiness. The ramp is baked into CHS's tiles,
-    // which is why the legend's depth axis is calibrated from them
-    // (bathymetryColorScale in config.js).
+    // Pixels past CHS's surveys, and any on land (web-api clears those against
+    // OSM water, since MapLibre can't clip a raster), sit below the ramp and
+    // draw transparent, so the depth colours lie straight over the imagery.
     {
-      id: "bathymetry-nonna-100",
-      type: "raster",
-      source: "nonna100",
+      id: "bathymetry-nonna",
+      type: "color-relief",
+      source: "nonna",
       // Mounted early like the imagery: these come through our proxy and are
       // the slowest tiles on the map on a cold cache.
-      minzoom: basemapPrewarmZoom,
+      minzoom: bathymetryPrewarmZoom,
       paint: {
-        "raster-opacity": [
+        "color-relief-color": nonnaColorRamp(bathymetryPalette),
+        "color-relief-opacity": [
           "interpolate",
           ["linear"],
           ["zoom"],
           bathymetryFadeInZoom,
           0,
           bathymetryFullZoom,
-          0.7,
+          1,
         ],
-        // The default 300 ms cross-fade draws both tiles, and these translucent
-        // layers over the satellite are the most overdrawn part of the map;
-        // fading instantly also releases the parent tiles sooner.
-        "raster-fade-duration": 0,
+        // Linear filtering blends the packed RGB bytes, not the elevations,
+        // and smears off-ramp colours along every survey edge.
+        resampling: "nearest",
       },
     },
     {
-      id: "bathymetry-nonna-10",
-      type: "raster",
-      source: "nonna10",
-      minzoom: basemapPrewarmZoom,
-      paint: {
-        "raster-opacity": [
-          "interpolate",
-          ["linear"],
-          ["zoom"],
-          bathymetryFadeInZoom,
-          0,
-          bathymetryFullZoom,
-          0.7,
-        ],
-        "raster-fade-duration": 0,
-      },
+      id: "bathymetry-nonna-hillshade",
+      type: "hillshade",
+      source: "nonna",
+      minzoom: bathymetryPrewarmZoom,
+      paint: NONNA_HILLSHADE_PAINT,
     },
     // Pulls the sea toward CIOOS teal while EMODnet is the base; lifts off as
     // the imagery arrives.
@@ -394,6 +460,13 @@ export function buildBasemapStyle(lang = "en") {
       },
     },
     {
+      id: POLAR_CAPS_LAYER_ID,
+      type: "fill",
+      source: "polar-caps",
+      layout: { visibility: projection === "globe" ? "visible" : "none" },
+      paint: { "fill-color": "#C9D7DA" },
+    },
+    {
       id: "label-waterway",
       type: "symbol",
       source: "ofm",
@@ -503,10 +576,13 @@ export function buildBasemapStyle(lang = "en") {
         type: "raster",
         tiles: [EMODNET_TILES],
         tileSize: 256,
-        // pre-rendered up to z12; overzoom covers deeper levels
-        maxzoom: 12,
-        attribution:
-          '© <a href="https://emodnet.ec.europa.eu/en/bathymetry">EMODnet Bathymetry Consortium</a>',
+        // z10 tiles would only draw while the raster fades out (z9.5-10), yet
+        // they are ~80% of the tiles over Canada that the proxy caches, so
+        // that half zoom overzooms z9.
+        maxzoom: 9,
+        // EMODnet's recommended citation for the WMTS base layer, whose
+        // composition (EMODnet DTM, GEBCO elsewhere) its DOI record states.
+        attribution: EMODNET_ATTRIBUTION,
       },
       imagery: {
         type: "raster",
@@ -519,23 +595,17 @@ export function buildBasemapStyle(lang = "en") {
         attribution:
           'Imagery © <a href="https://www.esri.com">Esri</a>, Vantor, Earthstar Geographics',
       },
-      // The proxy answers a transparent tile wherever CHS has nothing. maxzoom
-      // is where each grid runs out of soundings (100 m past ~z10, 10 m past
-      // ~z13) plus 2x headroom: deeper levels were only upsampled server-side,
-      // and capping cut z16 requests from ~60 per viewport to ~6.
-      nonna100: {
-        type: "raster",
-        tiles: [NONNA_100_TILES],
-        tileSize: 256,
-        maxzoom: 11,
-        attribution: CHS_ATTRIBUTION,
-      },
-      nonna10: {
-        type: "raster",
-        tiles: [NONNA_10_TILES],
+      // maxzoom is where NONNA 10 runs out of soundings (~z13) plus 2x
+      // headroom; MapLibre overzooms DEM tiles past it.
+      nonna: {
+        type: "raster-dem",
+        encoding: "terrarium",
+        tiles: [NONNA_DEM_TILES],
         tileSize: 256,
         maxzoom: 14,
+        attribution: CHS_ATTRIBUTION,
       },
+      "polar-caps": { type: "geojson", data: POLAR_CAPS },
       ofm: {
         type: "vector",
         url: OFM_TILEJSON,

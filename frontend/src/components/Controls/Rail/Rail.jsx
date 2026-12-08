@@ -4,7 +4,7 @@ import useElementSize from "../../ui/useElementSize.js";
 import "./styles.css";
 
 // Unit-agnostic: only `axis` knows what the numbers mean.
-//   axis: { min, max, minText, maxText, toPos(value) -> 0..1, toValue(0..1) }
+//   axis: { min, max, toPos(value) -> 0..1, toValue(0..1) }
 // Position 0 is the axis minimum in both orientations (top when vertical).
 
 export default function Rail({
@@ -21,12 +21,16 @@ export default function Rail({
   // (event, handleKey) => keyboard step in axis units.
   stepFor,
   onCommit,
+  // (handleKey, value). When given, a handle drag reports here and commits
+  // once on release — for a rail whose every commit costs a fetch.
+  onDrag,
   orientation = "horizontal",
   className,
 }) {
   const vertical = orientation === "vertical";
   const [trackRef, trackSize] = useElementSize();
   const draggingRef = useRef(null);
+  const draggedValueRef = useRef(null);
   const railLength = vertical ? trackSize.height : trackSize.width;
 
   const positionFromPointer = useCallback(
@@ -41,34 +45,44 @@ export default function Rail({
     [trackRef, vertical],
   );
 
-  const setHandleFromPointer = useCallback(
-    (key, event) => {
-      onCommit(key, snap(axis.toValue(positionFromPointer(event)), key));
-    },
-    [axis, positionFromPointer, onCommit, snap],
+  const valueFromPointer = useCallback(
+    (key, event) => snap(axis.toValue(positionFromPointer(event)), key),
+    [axis, positionFromPointer, snap],
   );
 
   function beginDrag(key) {
     return (event) => {
       event.preventDefault();
       event.stopPropagation();
-      event.currentTarget.setPointerCapture(event.pointerId);
+      event.currentTarget.setPointerCapture?.(event.pointerId); // optional: jsdom lacks it
       event.currentTarget.focus();
       draggingRef.current = key;
     };
   }
 
   function onHandlePointerMove(event) {
-    if (!draggingRef.current) return;
-    setHandleFromPointer(draggingRef.current, event);
+    const key = draggingRef.current;
+    if (!key) return;
+    const value = valueFromPointer(key, event);
+    if (onDrag) {
+      draggedValueRef.current = value;
+      onDrag(key, value);
+    } else {
+      onCommit(key, value);
+    }
   }
 
   function endDrag(event) {
-    if (!draggingRef.current) return;
+    const key = draggingRef.current;
+    if (!key) return;
     draggingRef.current = null;
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
+    if (onDrag && draggedValueRef.current !== null) {
+      onCommit(key, draggedValueRef.current);
+    }
+    draggedValueRef.current = null;
   }
 
   // Closeness in axis position, not units: that's what the eye judges on a
@@ -81,7 +95,7 @@ export default function Rail({
         ? handle
         : best,
     );
-    setHandleFromPointer(nearest.key, event);
+    onCommit(nearest.key, valueFromPointer(nearest.key, event));
   }
 
   // Both arrow pairs work in either orientation; "up" on a water column means
@@ -152,13 +166,13 @@ export default function Rail({
           <button
             key={handle.key}
             type="button"
-            role="slider"
+            role="slider" // eslint-disable-line no-restricted-syntax -- react-aria's Slider is linear; this axis is warped and steps in its own units
             className={`railHandle ${handle.className}`}
             style={at(handle.value)}
             aria-label={handle.label}
             aria-orientation={vertical ? "vertical" : undefined}
-            aria-valuemin={axis.minText ?? axis.min}
-            aria-valuemax={axis.maxText ?? axis.max}
+            aria-valuemin={axis.min}
+            aria-valuemax={axis.max}
             aria-valuenow={handle.value}
             aria-valuetext={handle.valueText ?? String(handle.value)}
             onPointerDown={beginDrag(handle.key)}

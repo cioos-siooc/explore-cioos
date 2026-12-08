@@ -18,9 +18,29 @@
 
 .datasetsCardToolbar {
   display: flex;
-  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
+}
+
+/* The toolbar stays one row; on a narrow sidebar the values truncate. */
+.datasetsCardToolbar .selectPill {
+  flex: 0 1 auto;
+}
+
+/* A phone has no room for both pills, and "Sort T…" names nothing: wrap
+   rather than truncate. */
+@media (max-width: 700px), (max-height: 500px) {
+  .datasetsCardToolbar {
+    flex-wrap: wrap;
+  }
+
+  .datasetsCardToolbar .selectPill {
+    flex-shrink: 0;
+  }
+}
+
+.datasetsCardToolbar .selectPillLabel {
+  font-size: var(--cioos-font-size-xs);
 }
 
 /* Keeps its label at every width: it is the one control here that commits
@@ -71,7 +91,7 @@
 }
 
 .selectAllToggle input:focus-visible {
-  outline: 2px solid var(--cioos-primary-700);
+  outline: 2px solid var(--cioos-primary-800);
   outline-offset: 2px;
 }
 
@@ -131,7 +151,7 @@
 
 .legendBadge.error {
   background-color: var(--cioos-error-bg);
-  color: var(--cioos-error);
+  color: var(--cioos-error-700);
 }
 
 .datasetsCardList {
@@ -142,6 +162,30 @@
   flex-direction: column;
   gap: 8px;
   padding: 10px;
+}
+
+/* Focused only by a pointer (tabindex -1); its entries draw their own ring. */
+.datasetsCardList:focus {
+  outline: none;
+}
+
+/* Widened over the map (useWideView), the cards flow into a grid under
+   full-width group headers. Only the sidebar's list: the Download modal's is
+   the same table. */
+.sidebar.wide .datasetsCardList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  align-content: start;
+}
+
+.sidebar.wide .datasetsCardGroupHeader {
+  grid-column: 1 / -1;
+}
+
+/* A row's cards share its height; the meta line keeps to their base so the
+   row reads across whatever the titles' lengths. */
+.sidebar.wide .datasetCard .datasetCardMeta {
+  margin-top: auto;
 }
 
 .datasetsCardEmpty {
@@ -176,32 +220,34 @@
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  min-height: calc(var(--cioos-font-size-base) * 1.25);
-  padding: 0;
+  min-height: calc(var(--cioos-font-size-base) * 1.35);
+
+  /* Grows the target to 24px around the icon without moving it. */
+  padding: 4px;
+  margin: -4px;
   border: none;
   background: transparent;
-  color: var(--cioos-ink-40);
+
+  /* The way into a download: teal like the footer hint that names it, not a
+     faint grey that reads as decoration. */
+  color: var(--cioos-primary-800);
   cursor: pointer;
   transition: color var(--cioos-transition-fast);
 }
 
-.datasetCardSelect.checked {
-  color: var(--cioos-primary-700);
-}
-
 @media (hover: hover) {
-  .datasetCardSelect:not(:disabled):hover {
-    color: var(--cioos-primary-700);
+  .datasetCardSelect:not([data-disabled]):hover {
+    color: var(--cioos-navy);
   }
 }
 
-.datasetCardSelect:focus-visible {
-  outline: 2px solid var(--cioos-primary-700);
-  outline-offset: 2px;
+.datasetCardSelect[data-focus-visible] {
+  outline: 2px solid var(--cioos-primary-800);
+  outline-offset: -2px;
   border-radius: 50%;
 }
 
-.datasetCardSelect:disabled {
+.datasetCardSelect[data-disabled] {
   color: var(--cioos-hairline);
   cursor: not-allowed;
 }
@@ -337,8 +383,25 @@ button.datasetCardTitle:focus-visible {
   transition: transform var(--cioos-transition-fast);
 }
 
+/* Grid navy, the glyph the gridded dataset cards and the map's coverage use. */
+.datasetsCardGroupIcon {
+  flex: 0 0 auto;
+  color: var(--cioos-grid-700);
+}
+
+/* How many of the folded grids the latest map click found. */
+.datasetsCardGroupHere {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 6px;
+  font-size: var(--cioos-font-size-xs);
+  color: var(--cioos-ink-80);
+}
+
 .datasetsCardGroupHeader.open .datasetsCardGroupCaret {
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
   transform: rotate(90deg);
 }
 
@@ -360,7 +423,7 @@ button.datasetCardTitle:focus-visible {
 }
 
 .datasetsCardGroupFilter:hover {
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
   background-color: var(--cioos-white);
 }
 
@@ -369,7 +432,7 @@ button.datasetCardTitle:focus-visible {
 }
 
 .datasetsCardGroupHeader.included .datasetsCardGroupFilter:not(.exclude) {
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
 }
 
 .datasetsCardGroupHeader.excluded {
@@ -419,9 +482,11 @@ button.datasetCardTitle:focus-visible {
   white-space: nowrap;
 }
 
+/* Takes the toolbar's spare room in the sidebar, capped for the widened one. */
 .datasetsCardFilters {
   flex: 1 1 auto;
   min-width: 44px;
+  max-width: 180px;
   overflow: hidden;
   white-space: nowrap;
   display: inline-flex;
@@ -432,7 +497,7 @@ button.datasetCardTitle:focus-visible {
   border: 1px solid var(--cioos-hairline);
   border-radius: var(--cioos-radius-pill);
   background-color: var(--cioos-white);
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
   font-size: var(--cioos-font-size-xs);
   font-weight: 700;
   cursor: pointer;
@@ -482,6 +547,38 @@ button.datasetCardTitle:focus-visible {
 .datasetsCardFilters.active .datasetsCardFiltersCount {
   background-color: var(--cioos-on-primary);
   color: var(--cioos-primary);
+}
+
+.datasetsCardDensity {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--cioos-hairline);
+  border-radius: var(--cioos-radius-pill);
+  background-color: var(--cioos-white);
+  color: var(--cioos-primary-800);
+  cursor: pointer;
+}
+
+.datasetsCardDensity:hover {
+  border-color: var(--cioos-primary);
+  background-color: var(--cioos-surface-2);
+}
+
+.datasetsCardDensity:focus-visible {
+  outline: none;
+  border-color: var(--cioos-primary);
+  box-shadow: var(--cioos-focus);
+}
+
+.datasetsCardDensity[aria-pressed="true"] {
+  border-color: var(--cioos-primary);
+  background-color: var(--cioos-teal-light);
+  color: var(--cioos-primary-800);
 }
 
 .datasetsCardGroupCount {
@@ -553,7 +650,7 @@ button.datasetCardTitle:focus-visible {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  min-height: calc(var(--cioos-font-size-base) * 1.25);
+  min-height: calc(var(--cioos-font-size-base) * 1.35);
 }
 
 .datasetCardTitle {
@@ -563,7 +660,7 @@ button.datasetCardTitle:focus-visible {
   font-family: var(--cioos-font-display);
   font-weight: 600;
   font-size: var(--cioos-font-size-base);
-  line-height: 1.25;
+  line-height: 1.35;
   color: var(--cioos-ink);
   overflow-wrap: anywhere;
 }
@@ -608,7 +705,7 @@ button.datasetCardTitle:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: calc(var(--cioos-font-size-base) * 1.25);
+  min-height: calc(var(--cioos-font-size-base) * 1.35);
   font-size: var(--cioos-font-size-sm);
   color: var(--cioos-ink-60);
   white-space: nowrap;
@@ -618,7 +715,7 @@ button.datasetCardTitle:focus-visible {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  min-height: calc(var(--cioos-font-size-base) * 1.25);
+  min-height: calc(var(--cioos-font-size-base) * 1.35);
   padding: 0;
   border: none;
   background: transparent;
@@ -634,7 +731,7 @@ button.datasetCardTitle:focus-visible {
 }
 
 .datasetCardRemove:focus-visible {
-  outline: 2px solid var(--cioos-primary-700);
+  outline: 2px solid var(--cioos-primary-800);
   outline-offset: 2px;
   border-radius: 50%;
 }
@@ -675,49 +772,31 @@ button.datasetCardTitle:focus-visible {
   font-size: var(--cioos-font-size-sm);
 }
 
-.datasetCardSourceLink {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--cioos-primary-700);
+/* Ink carries the word, as on the download notice: --cioos-warn is the
+   glyph's hue, not a text colour on its own tint. */
+.datasetCardFormatTag {
+  padding: 0 8px;
+  border-radius: var(--cioos-radius-pill);
+  background-color: var(--cioos-warn-bg);
+  color: var(--cioos-ink);
+  font-size: var(--cioos-font-size-xs);
   font-weight: 600;
   white-space: nowrap;
 }
 
-.datasetCardDownloadGroup {
+.datasetCardUnapplied {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
-.datasetCardLinkWarning {
+.datasetCardSourceLink {
   display: inline-flex;
   align-items: center;
-  color: var(--cioos-warn);
-}
-
-.datasetCardIconLink {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px;
-  border: none;
-  border-radius: var(--cioos-radius-sm);
-  background: transparent;
-  color: var(--cioos-ink-40);
-  cursor: pointer;
-  transition: color var(--cioos-transition-fast);
-}
-
-@media (hover: hover) {
-  .datasetCardIconLink:hover {
-    color: var(--cioos-primary-700);
-    background-color: var(--cioos-surface-2);
-  }
-}
-
-.datasetCardIconLink:focus-visible {
-  outline: 2px solid var(--cioos-primary-700);
-  outline-offset: 1px;
+  gap: 4px;
+  color: var(--cioos-primary-800);
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .downloadableIcon.success {
@@ -799,7 +878,7 @@ button.datasetCardTitle:focus-visible {
 .datasetCardLinkButton:hover {
   border-color: var(--cioos-primary);
   background-color: var(--cioos-surface-2);
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
 }
 
 .datasetCardLinkCopied {
@@ -818,6 +897,96 @@ button.datasetCardTitle:focus-visible {
 .datasetCardLinkNote svg {
   flex: 0 0 auto;
   margin-top: 2px;
+}
+
+/* The sidebar list keeps titles to two lines, the full title left to its
+   tooltip. */
+.sidebar .datasetsCardList:not(.compact) .datasetCardTitle {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* Compact rows (the toolbar's density toggle): a line each for the title and
+   the meta. */
+.datasetsCardList.compact {
+  gap: 4px;
+}
+
+.datasetsCardList.compact .datasetCard {
+  padding: 5px 10px;
+}
+
+.datasetsCardList.compact .datasetCardBody {
+  gap: 2px;
+}
+
+.datasetsCardList.compact .datasetCardTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.datasetsCardList.compact .datasetCardMeta {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  font-size: var(--cioos-font-size-xs);
+}
+
+.datasetsCardList.compact .datasetCardMeta {
+  mask-image: linear-gradient(to left, transparent, #000 24px);
+}
+
+/* Shrinking a nowrap item would spill its text over the next item's icon. */
+.datasetsCardList.compact .datasetCardMetaItem {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* Short screens: see Sidebar/styles.css. The Download modal keeps its own
+   layout. */
+@media (min-width: 701px) and (max-height: 860px) {
+  .sidebar .datasetsCardList {
+    padding: 8px;
+  }
+
+  .sidebar .datasetsCardControls {
+    padding: 4px 8px;
+  }
+
+  .sidebar .datasetsCardFilters {
+    padding: 2px 10px;
+  }
+
+  .sidebar .datasetsCardToolbar .selectPillSizer {
+    padding-block: 2px;
+  }
+
+  .sidebar .datasetsCardDensity {
+    width: 24px;
+    height: 24px;
+  }
+
+  .sidebar .pager {
+    padding: 3px 8px;
+  }
+
+  .sidebar .pagerSize select {
+    padding: 3px 10px;
+  }
+
+  .sidebar .datasetsCardList:not(.compact) {
+    gap: 6px;
+  }
+
+  .sidebar .datasetsCardList:not(.compact) .datasetCard {
+    padding: 8px 10px;
+  }
+
+  .sidebar .datasetCardMetaItem {
+    white-space: nowrap;
+  }
 }
 
 /* The panel around this list scrolls as one column on phones

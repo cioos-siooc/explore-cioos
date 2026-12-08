@@ -5,7 +5,7 @@ import { act, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "../../test/renderWithProviders.jsx";
 import { installMockFetch } from "../../test/mockFetch.js";
 import { useSelection } from "./SelectionProvider.jsx";
-import { useMapState } from "../map/MapStateProvider.jsx";
+import { useMapState, useMapView } from "../map/MapStateProvider.jsx";
 import { useFilters } from "../filters/FilterProvider.jsx";
 import { erddapServerSlug } from "../../utilities.jsx";
 import pointQueryFixture from "../../../e2e/fixtures/api/pointQuery.json";
@@ -17,7 +17,7 @@ let latestFilters;
 
 function Probe() {
   latest = useSelection();
-  latestMapState = useMapState();
+  latestMapState = { ...useMapState(), ...useMapView() };
   latestFilters = useFilters();
   return (
     <span data-testid="state">
@@ -45,6 +45,16 @@ describe("SelectionProvider", () => {
       (p) => p.dataset_id === pointQueryFixture[0].dataset_id,
     );
     expect(row.title).toBe(pointQueryFixture[0].title_translated.en);
+  });
+
+  it("fetches /pointQuery once on a cold load, though the debounced filters renew the query", async () => {
+    await renderLoaded();
+    // Past the filters' 500 ms debounce, which hands back an equal query.
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const pointQueryCalls = globalThis.fetch.mock.calls.filter(([input]) =>
+      (typeof input === "string" ? input : input.url).includes("/pointQuery"),
+    );
+    expect(pointQueryCalls).toHaveLength(1);
   });
 
   it("flags a failed /pointQuery instead of reporting no matches, and retries it", async () => {
@@ -164,17 +174,6 @@ describe("SelectionProvider", () => {
     );
   });
 
-  it("flags the open dataset out of the results when the title search excludes it", async () => {
-    await renderLoaded();
-    const target = latest.pointsData[0];
-    act(() => latest.setInspectDataset(target));
-    await waitFor(() => expect(latest.inspectDatasetExcluded).toBe(false));
-
-    act(() => latest.setDatasetTitleSearchText("no-title-matches-this"));
-    await waitFor(() => expect(latest.inspectDatasetExcluded).toBe(true));
-    expect(latest.inspectDataset?.pk).toBe(target.pk);
-  });
-
   it("goes back to the list entry a dataset page was opened from", async () => {
     await renderLoaded();
     const target = latest.pointsData[0];
@@ -225,59 +224,45 @@ describe("SelectionProvider", () => {
     expect(latest.pointsToReview.some((p) => p.pk === 999999)).toBe(false);
   });
 
-  it("datasetTitleSearchText narrows filteredDatasets by title", async () => {
+  it("sends the search to /pointQuery and the map as a filter, not a pk list", async () => {
     await renderLoaded();
-    const target = latest.pointsData[0];
-    const needle = target.title.slice(0, 6);
-    act(() => latest.setDatasetTitleSearchText(needle));
-    await waitFor(() => {
-      expect(latest.filteredDatasets.length).toBeGreaterThan(0);
-      expect(
-        latest.filteredDatasets.every((row) =>
-          row.title.toLowerCase().includes(needle.toLowerCase()),
-        ),
-      ).toBe(true);
-    });
-  });
-
-  it("datasetTitleSearchText narrows the map's queries too, not just the list", async () => {
-    await renderLoaded();
-    const target = latest.pointsData[0];
-    const needle = target.title.slice(0, 6);
-    const excluded = latest.pointsData.find(
-      (row) => !row.title.toLowerCase().includes(needle.toLowerCase()),
+    const realFetch = globalThis.fetch;
+    const requested = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input, init) => {
+        const url = typeof input === "string" ? input : input.url;
+        if (url.includes("/pointQuery?")) {
+          requested.push(new URL(url).searchParams);
+        }
+        return realFetch(input, init);
+      }),
     );
-    expect(
-      new URLSearchParams(latestMapState.mapQueryString).get("datasetPKs"),
-    ).toBeNull();
 
-    act(() => latest.setDatasetTitleSearchText(needle));
-    await waitFor(() => {
-      const drawn = new URLSearchParams(latestMapState.mapQueryString)
-        .get("datasetPKs")
-        ?.split(",");
-      expect(drawn).toContain(String(target.pk));
-      expect(drawn).toEqual(
-        latest.filteredDatasets.map((row) => String(row.pk)),
-      );
-    });
-    if (excluded) {
-      expect(
-        new URLSearchParams(latestMapState.mapQueryString)
-          .get("datasetPKs")
-          .split(","),
-      ).not.toContain(String(excluded.pk));
-    }
-
-    act(() => latest.setDatasetTitleSearchText(""));
+    act(() => latestFilters.setSearch("sea ice", "all"));
     await waitFor(() =>
       expect(
-        new URLSearchParams(latestMapState.mapQueryString).get("datasetPKs"),
+        requested.some(
+          (params) =>
+            params.get("search") === "sea ice" &&
+            params.get("searchIn") === "all",
+        ),
+      ).toBe(true),
+    );
+    const drawn = new URLSearchParams(latestMapState.mapQueryString);
+    expect(drawn.get("search")).toBe("sea ice");
+    expect(drawn.get("searchIn")).toBe("all");
+    expect(drawn.get("datasetPKs")).toBeNull();
+
+    act(() => latestFilters.setSearch(""));
+    await waitFor(() =>
+      expect(
+        new URLSearchParams(latestMapState.mapQueryString).get("search"),
       ).toBeNull(),
     );
   });
 
-  it("inViewCount counts the filtered datasets in view — the title search moves it", async () => {
+  it("inViewCount counts the filtered datasets in view", async () => {
     // The fixture rows carry no bbox; give every one the same point so a
     // world-sized viewport has them all in view.
     const mockedFetch = globalThis.fetch;
@@ -308,16 +293,6 @@ describe("SelectionProvider", () => {
     await waitFor(() =>
       expect(latest.inViewCount).toBe(latest.pointsData.length),
     );
-
-    const needle = latest.pointsData[0].title.slice(0, 6);
-    act(() => latest.setDatasetTitleSearchText(needle));
-    await waitFor(() =>
-      expect(latest.inViewCount).toBe(latest.filteredDatasets.length),
-    );
-    expect(latest.inViewCount).toBeLessThan(latest.pointsData.length);
-
-    act(() => latest.setDatasetTitleSearchText("zzzzqqq"));
-    await waitFor(() => expect(latest.inViewCount).toBe(0));
   });
 
   it("the server's in-view answer overrides a bbox that merely overlaps the view", async () => {
@@ -391,6 +366,96 @@ describe("SelectionProvider", () => {
       expect(latest.recordLoading).toBe(false);
     });
     expect(latest.datasetPreview).toBeDefined();
+  });
+
+  const previewUrls = () =>
+    fetch.mock.calls
+      .map(([input]) => (typeof input === "string" ? input : input.url))
+      .filter((url) => url.includes("/preview?"));
+
+  it("an empty ?preview= opens the dataset's unnamed series", async () => {
+    const fixtureRow = pointQueryFixture[0];
+    await renderLoaded({ url: `/?dataset=${fixtureRow.dataset_id}&preview=` });
+    await waitFor(() => {
+      expect(latest.showPreviewModal).toBe(true);
+      expect(latest.recordLoading).toBe(false);
+    });
+    expect(latest.inspectRecordID).toBe("");
+    expect(previewUrls().at(-1)).toMatch(/&profile=(&|$)/);
+  });
+
+  it("a chosen profile rides the preview fetch as `at`", async () => {
+    // A plot param that changes what is FETCHED rather than how it is drawn,
+    // which is why the provider reads it at all.
+    const fixtureRow = pointQueryFixture[0];
+    await renderLoaded({
+      url: `/?dataset=${fixtureRow.dataset_id}&preview=STATION_001&pstep=cast-1`,
+    });
+    await waitFor(() => expect(latest.recordLoading).toBe(false));
+    expect(previewUrls().at(-1)).toContain("at=cast-1");
+  });
+
+  it("no chosen profile asks for the record exactly as it always did", async () => {
+    const fixtureRow = pointQueryFixture[0];
+    await renderLoaded({
+      url: `/?dataset=${fixtureRow.dataset_id}&preview=STATION_001`,
+    });
+    await waitFor(() => expect(latest.recordLoading).toBe(false));
+    expect(previewUrls().at(-1)).not.toContain("at=");
+  });
+
+  it("a row limit and a window end ride the preview fetch", async () => {
+    const fixtureRow = pointQueryFixture[0];
+    await renderLoaded({
+      url: `/?dataset=${fixtureRow.dataset_id}&preview=STATION_001&prows=20000&pbefore=2024-03-01T00:00:00.000Z`,
+    });
+    await waitFor(() => expect(latest.recordLoading).toBe(false));
+    expect(previewUrls().at(-1)).toContain("limit=20000");
+    expect(previewUrls().at(-1)).toContain(
+      "before=2024-03-01T00%3A00%3A00.000Z",
+    );
+  });
+
+  it("an unknown row limit or a chosen profile is not sent as one", async () => {
+    const fixtureRow = pointQueryFixture[0];
+    await renderLoaded({
+      url: `/?dataset=${fixtureRow.dataset_id}&preview=STATION_001&prows=999&pstep=cast-1&pbefore=2024-03-01T00:00:00.000Z`,
+    });
+    await waitFor(() => expect(latest.recordLoading).toBe(false));
+    expect(previewUrls().at(-1)).not.toContain("limit=");
+    expect(previewUrls().at(-1)).not.toContain("before=");
+  });
+
+  it("opening another record drops the profile and window end chosen for the previous one", async () => {
+    // A cast id belongs to the station it came from; carried across, it names a
+    // profile the new station never took and /preview answers NO_DATA.
+    const fixtureRow = pointQueryFixture[0];
+    await renderLoaded({
+      url: `/?dataset=${fixtureRow.dataset_id}&preview=STATION_001&pstep=cast-1&pbefore=2024-03-01T00:00:00.000Z`,
+    });
+    await waitFor(() => expect(latest.recordLoading).toBe(false));
+
+    act(() => latest.setInspectRecordID("STATION_002"));
+    await waitFor(() =>
+      expect(new URLSearchParams(window.location.search).get("preview")).toBe(
+        "STATION_002",
+      ),
+    );
+    expect(new URLSearchParams(window.location.search).get("pstep")).toBeNull();
+    expect(
+      new URLSearchParams(window.location.search).get("pbefore"),
+    ).toBeNull();
+    await waitFor(() =>
+      expect(previewUrls().at(-1)).toContain("profile=STATION_002"),
+    );
+    expect(previewUrls().at(-1)).not.toContain("at=");
+  });
+
+  it("a ?preview= naming no dataset keeps the modal closed", async () => {
+    // The modal opens on inspectDataset AND inspectRecordID; a link carrying
+    // only half of that must not open an empty dialog.
+    await renderLoaded({ url: "/?preview=record-1" });
+    expect(latest.showPreviewModal).toBe(false);
   });
 
   it("previews one period of a record, and drops it when the record reopens without one", async () => {

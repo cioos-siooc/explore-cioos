@@ -1,12 +1,16 @@
 import * as React from "react";
+import { useEffect } from "react";
+import { useTranslation } from "react-i18next";
+import { Map as MapIcon } from "react-bootstrap-icons";
 
+import ErrorBoundary from "../ErrorBoundary/ErrorBoundary.jsx";
 import DrawHint from "./DrawHint/DrawHint.jsx";
 import Map from "./Map.jsx";
 import Spinner from "../ui/Spinner.jsx";
 import { server } from "../../config";
 import fetchJson from "../../state/fetchJson.js";
 import reportError from "../../state/reportError.js";
-import { useMapState } from "../../state/map/MapStateProvider.jsx";
+import { useMapState, useMapView } from "../../state/map/MapStateProvider.jsx";
 import { useSelection } from "../../state/selection/SelectionProvider.jsx";
 
 // Map.jsx's WATCHED_MAP_LAYERS ids that draw data rather than basemap.
@@ -15,27 +19,26 @@ const DATA_LAYER_IDS = ["observations", "tracks", "griddap", "wmsOverlay"];
 export default function MapContainer() {
   const {
     mapQueryString,
-    setLoading,
-    reportFirstPaint,
-    setLoadingLayers,
-    mapView,
-    loadingLayers,
-    firstPaintPending,
-    setMapView,
     rangeLevels,
     coverageRangeLevels,
-    setViewportHexRange,
     griddapCoverageVisible,
     griddapCoverage,
     dataLayersVisible,
     bathymetryVisible,
+    bathymetryPalette,
     activeWmsOverlay,
     projection,
     zoomTarget,
     drawRequest,
+    setTilesFailed,
+    tileRetryRequest,
     featureQueryRequest,
     mapInstance,
     setMapInstance,
+    readDepthAt,
+    depthReading,
+    depthToolActive,
+    setDepthToolActive,
     featureQuery,
     setFeatureQuery,
     sharedFeatureQueryAt,
@@ -44,6 +47,17 @@ export default function MapContainer() {
     trailingDays,
     dataLayers,
   } = useMapState();
+  const {
+    setLoading,
+    reportFirstPaint,
+    setLoadingLayers,
+    mapView,
+    loadingLayers,
+    firstPaintPending,
+    setMapView,
+    setViewportHexRange,
+    setViewportPointRange,
+  } = useMapView();
   const {
     polygon,
     setPolygon,
@@ -108,42 +122,53 @@ export default function MapContainer() {
 
   return (
     <>
-      <Map
-        polygon={polygon}
-        setPolygon={setPolygon}
-        setLoading={setLoading}
-        setLoadingLayers={setLoadingLayers}
-        mapQueryString={mapQueryString}
-        initialView={mapView}
-        setMapView={setMapView}
-        rangeLevels={rangeLevels}
-        coverageRangeLevels={coverageRangeLevels}
-        onViewportHexRange={setViewportHexRange}
-        onFeatureQuery={handleFeatureQuery}
-        featureQuery={featureQuery}
-        sharedFeatureQueryAt={sharedFeatureQueryAt}
-        onMarkerClick={onMarkerClick}
-        onTrackClick={selectTrajectoryFromMap}
-        setHoveredDataset={setHoveredDataset}
-        hoveredDataset={hoveredDataset}
-        inspectDataset={inspectDataset}
-        tracksMode={tracksMode}
-        scrubTime={debouncedScrubTime}
-        trailingDays={trailingDays}
-        selectedTrajectory={selectedTrajectory}
-        mappedRecord={mappedRecord}
-        dataLayers={dataLayers}
-        griddapCoverage={griddapCoverageVisible ? griddapCoverage : null}
-        dataLayersVisible={dataLayersVisible}
-        bathymetryVisible={bathymetryVisible}
-        activeWmsOverlay={activeWmsOverlay}
-        projection={projection}
-        zoomTarget={zoomTarget}
-        drawRequest={drawRequest}
-        featureQueryRequest={featureQueryRequest}
-        onMapReady={setMapInstance}
-        onFirstPaint={reportFirstPaint}
-      />
+      <ErrorBoundary fallback={<MapUnavailable onShown={reportFirstPaint} />}>
+        <Map
+          polygon={polygon}
+          setPolygon={setPolygon}
+          setLoading={setLoading}
+          setLoadingLayers={setLoadingLayers}
+          mapQueryString={mapQueryString}
+          initialView={mapView}
+          setMapView={setMapView}
+          rangeLevels={rangeLevels}
+          coverageRangeLevels={coverageRangeLevels}
+          onViewportHexRange={setViewportHexRange}
+          onViewportPointRange={setViewportPointRange}
+          onFeatureQuery={handleFeatureQuery}
+          featureQuery={featureQuery}
+          sharedFeatureQueryAt={sharedFeatureQueryAt}
+          onMarkerClick={onMarkerClick}
+          onTrackClick={selectTrajectoryFromMap}
+          onDepthQuery={readDepthAt}
+          depthReading={depthReading}
+          depthToolActive={depthToolActive}
+          onDepthToolExit={() => setDepthToolActive(false)}
+          setHoveredDataset={setHoveredDataset}
+          hoveredDataset={hoveredDataset}
+          inspectDataset={inspectDataset}
+          tracksMode={tracksMode}
+          scrubTime={debouncedScrubTime}
+          trailingDays={trailingDays}
+          selectedTrajectory={selectedTrajectory}
+          mappedRecord={mappedRecord}
+          dataLayers={dataLayers}
+          griddapCoverage={griddapCoverageVisible ? griddapCoverage : null}
+          griddapExtents={griddapCoverage}
+          dataLayersVisible={dataLayersVisible}
+          bathymetryVisible={bathymetryVisible}
+          bathymetryPalette={bathymetryPalette}
+          activeWmsOverlay={activeWmsOverlay}
+          projection={projection}
+          zoomTarget={zoomTarget}
+          drawRequest={drawRequest}
+          onTilesFailed={setTilesFailed}
+          tileRetryRequest={tileRetryRequest}
+          featureQueryRequest={featureQueryRequest}
+          onMapReady={setMapInstance}
+          onFirstPaint={reportFirstPaint}
+        />
+      </ErrorBoundary>
       <DrawHint map={mapInstance} />
       {/* The bottom activity panel names what is loading; this is the mark
           over the map itself, where the eye is. */}
@@ -156,5 +181,31 @@ export default function MapContainer() {
         </div>
       )}
     </>
+  );
+}
+
+function supportsWebGL2() {
+  return Boolean(document.createElement("canvas").getContext("webgl2"));
+}
+
+// A map that can't start must not take the datasets list, filters and
+// downloads down with it.
+function MapUnavailable({ onShown }) {
+  const { t } = useTranslation();
+  useEffect(() => onShown(), [onShown]);
+  return (
+    <div className="map mapUnavailable" data-testid="map-unavailable">
+      <div className="mapUnavailableCard" role="status">
+        <MapIcon size={20} aria-hidden="true" />
+        <h2>{t("mapUnavailableTitle")}</h2>
+        <p>
+          {t(
+            supportsWebGL2()
+              ? "mapUnavailableCrashed"
+              : "mapUnavailableNoWebGL",
+          )}
+        </p>
+      </div>
+    </div>
   );
 }

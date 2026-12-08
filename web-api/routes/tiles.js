@@ -597,7 +597,8 @@ router.get(
  *       cde.trajectory_points: 'track-lines' (per-trajectory LineStrings over
  *       the requested time window, ordered by time, each carrying the segment's
  *       own 'time_min'/'time_max' as epoch ms) and 'track-heads' (each
- *       trajectory's latest fix within the window, with its 'head_time' and
+ *       trajectory's latest fix in the window, with 'active' true when that
+ *       fix falls in the window's last 7 days; with its 'head_time' and
  *       'profile_id', and 'cog' — course over
  *       ground in degrees clockwise from north, absent when undefined).
  *       timeMin/timeMax are
@@ -685,8 +686,8 @@ router.get(
                s.median_gap_secs, s.time_min, s.time_max, s.n_points
              ) AS gap_secs,
              d.pk_url, d.eovs, d.platform, d.organization_pks,
-             d.obis_nodes, d.erddap_url,
-             d.coverage_time_max, d.verified_at, d.cdm_data_type
+             d.obis_nodes, d.erddap_url, d.ckan_owner, d.ckan_sources, d.source_type,
+             d.coverage_time_max, d.verified_at, d.cdm_data_type, d.search_tsv
       FROM cde.trajectory_track_stats s
       JOIN cde.datasets d ON d.pk = s.dataset_pk, te
       WHERE s.bbox && ST_Expand(
@@ -698,7 +699,7 @@ router.get(
         ${trackTypeFilter}
     ),
     cand AS (
-      SELECT dataset_pk, trajectory_id, gap_secs
+      SELECT dataset_pk, trajectory_id, gap_secs, time_max
       FROM cand_rows d
       ${filters.hasShared ? "WHERE :filters" : ""}
       -- Tie-break on the pk for deterministic, cache-stable tiles.
@@ -756,7 +757,7 @@ router.get(
       -- cog is NULL for single-fix or stationary trajectories; the frontend
       -- renders those heads as circles instead of arrows.
       SELECT DISTINCT ON (dataset_pk, trajectory_id)
-             trajectory_id, pk_url, dataset_title, profile_id,
+             trajectory_id, pk_url, dataset_title, profile_id, time,
              (extract(epoch FROM time) * 1000)::bigint AS head_time,
              round(degrees(ST_Azimuth(
                ST_SetSRID(ST_MakePoint(lag(longitude) OVER w, lag(latitude) OVER w), 4326)::geography,
@@ -782,8 +783,11 @@ router.get(
       WHERE l.geom && te.tile_envelope
     ),
     head_mvt AS (
+      -- Active: last seen in the window's final week; older heads are drawn
+      -- faded.
       SELECT h.trajectory_id, h.pk_url, h.dataset_title, h.profile_id,
              h.head_time, h.cog,
+             h.time >= :timeMax::timestamptz - interval '7 days' AS active,
              ST_AsMVTGeom(h.geom, te.tile_envelope) AS geom
       FROM heads h, te
       WHERE h.geom && te.tile_envelope

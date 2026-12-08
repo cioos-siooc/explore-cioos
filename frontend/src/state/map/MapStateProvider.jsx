@@ -11,15 +11,14 @@ import {
 
 import { server } from "../../config.js";
 import {
-  defaultMapCenter,
-  defaultMapZoom,
+  bathymetryPalettes,
+  defaultBathymetryPalette,
   defaultTrailingDays,
   HEX_METRIC,
   isMarkerTier,
-  TRAIL_ALL,
+  trailingWindowOptions,
 } from "../../components/config.js";
 import {
-  applyDatasetPKs,
   createDataFilterQueryString,
   getCurrentRangeLevel,
   rangesEqual,
@@ -28,7 +27,10 @@ import {
 import { wmsSliceFromParams } from "../../wmsUtilities.js";
 import fetchJson from "../fetchJson.js";
 import reportError from "../reportError.js";
-import { useUrlSeededPersistentState } from "../usePersistentState.js";
+import {
+  usePersistentState,
+  useUrlSeededPersistentState,
+} from "../usePersistentState.js";
 
 // Always written out, never omitted: the API counts something else when the
 // param is absent (see HEX_METRIC), and the tile URLs spell it out the same way.
@@ -47,14 +49,27 @@ import {
 } from "../dataLayers.js";
 
 const MapStateContext = createContext();
+const MapViewContext = createContext();
+const ViewportBoundsContext = createContext();
 
 export function useMapState() {
   return useContext(MapStateContext);
 }
 
-export default function MapStateProvider({ children }) {
-  const { query } = useFilters();
+// The camera and load state change several times a second while the map
+// moves. Kept out of useMapState so that churn re-renders only the components
+// that read it, not every filter and list component.
+export function useMapView() {
+  return useContext(MapViewContext);
+}
 
+// Changes only when the camera settles (Map.jsx debounces setMapView), unlike
+// the rest of useMapView, which also flips with every tile-loading wave.
+export function useViewportBounds() {
+  return useContext(ViewportBoundsContext);
+}
+
+function MapViewProvider({ rangeLevels, coverageRangeLevels, children }) {
   // mapLoaded: settled at least once. The first load earns the full splash;
   // later redraws only the brand logo's pulse.
   const [loading, setLoadingState] = useState(true);
@@ -80,27 +95,123 @@ export default function MapStateProvider({ children }) {
   // Number.isFinite('12') is false.
   const [mapView, setMapView] = useState(() => {
     const params = new URL(window.location.href).searchParams;
-    const asNumber = (name, fallback) => {
+    const asNumber = (name) => {
       const value = Number(params.get(name));
       return Number.isFinite(value) && params.get(name) !== null
         ? value
-        : fallback;
+        : undefined;
     };
-    return {
-      lat: asNumber("lat", defaultMapCenter.lat),
-      lon: asNumber("lon", defaultMapCenter.lon),
-      zoom: asNumber("zoom", defaultMapZoom),
+    const shared = {
+      lat: asNumber("lat"),
+      lon: asNumber("lon"),
+      zoom: asNumber("zoom"),
     };
+    if (Object.values(shared).every((value) => value !== undefined)) {
+      return shared;
+    }
+    // No camera to restore: Map fits the shared polygon (else
+    // defaultMapBounds) to the canvas and pushes the real view at first
+    // paint. Zoom 0 is under every zoom tier, as that fit is on an ordinary
+    // screen.
+    return { zoom: 0 };
   });
-  // Pushed from SelectionProvider (downstream of this provider). Map-only on
-  // purpose: the list, its counts and the download selection keep hidden
-  // datasets. undefined = nothing hidden.
-  const [mapDatasetPKs, setMapDatasetPKs] = useState();
-  // Memoized: this provider re-renders on every moveend and the query string
-  // build does full passes over every filter array.
+  const { zoom } = mapView;
+
+  // Derived during render, not mirrored by an effect, which would paint one
+  // frame with the previous zoom's domain.
+  const globalRangeLevel = useMemo(
+    () => getCurrentRangeLevel(rangeLevels, zoom),
+    [rangeLevels, zoom],
+  );
+
+  // Below the marker tier coverage counts merge into the main hex ramp.
+  const currentCoverageRangeLevel = useMemo(
+    () =>
+      coverageRangeLevels && isMarkerTier(zoom)
+        ? coverageRangeLevels.zoom1
+        : undefined,
+    [coverageRangeLevels, zoom],
+  );
+
+  // Quantized and debounced at the source (Map.jsx refreshViewportHexRange);
+  // the setter drops equal values so a re-report can't re-render the legend.
+  const [viewportHexRange, setViewportHexRangeState] = useState();
+  const setViewportHexRange = useCallback((range) => {
+    setViewportHexRangeState((previous) =>
+      rangesEqual(previous, range) ? previous : range,
+    );
+  }, []);
+
+  // Map.jsx's marker radius domain, measured like viewportHexRange.
+  const [viewportPointRange, setViewportPointRangeState] = useState();
+  const setViewportPointRange = useCallback((range) => {
+    setViewportPointRangeState((previous) =>
+      rangesEqual(previous, range) ? previous : range,
+    );
+  }, []);
+  const currentRangeLevel = viewportPointRange || globalRangeLevel;
+
+  // Below the marker tier every cell kind is summed into the hexes layer; at
+  // the marker tier only coverage cells remain, with their own tier.
+  const globalHexRangeLevel = isMarkerTier(zoom)
+    ? currentCoverageRangeLevel
+    : globalRangeLevel;
+
+  // The visible extent wins: a catalogue-wide domain paints a zoomed-in view
+  // in one flat shade. Global is the fallback before the first measurement or
+  // with too few hexes on screen.
+  const hexRangeLevel = viewportHexRange || globalHexRangeLevel;
+
+  const value = useMemo(
+    () => ({
+      loading,
+      setLoading,
+      reportFirstPaint,
+      firstPaintPending,
+      loadingLayers,
+      mapLoaded,
+      mapView,
+      setMapView,
+      zoom,
+      currentRangeLevel,
+      hexRangeLevel,
+      setViewportHexRange,
+      setViewportPointRange,
+      setLoadingLayers,
+    }),
+    [
+      loading,
+      setLoading,
+      reportFirstPaint,
+      firstPaintPending,
+      loadingLayers,
+      mapLoaded,
+      mapView,
+      zoom,
+      currentRangeLevel,
+      hexRangeLevel,
+      setViewportHexRange,
+      setViewportPointRange,
+    ],
+  );
+
+  return (
+    <MapViewContext.Provider value={value}>
+      <ViewportBoundsContext.Provider value={mapView.bounds}>
+        {children}
+      </ViewportBoundsContext.Provider>
+    </MapViewContext.Provider>
+  );
+}
+
+export default function MapStateProvider({ children }) {
+  const { query } = useFilters();
+
+  // Memoized: the query string build does full passes over every filter
+  // array.
   const mapQueryString = useMemo(
-    () => applyDatasetPKs(createDataFilterQueryString(query), mapDatasetPKs),
-    [query, mapDatasetPKs],
+    () => createDataFilterQueryString(query),
+    [query],
   );
   const [rangeLevels, setRangeLevels] = useState();
   // The whole dedupe test for the refetch effect below.
@@ -140,6 +251,58 @@ export default function MapStateProvider({ children }) {
     true,
     (raw) => raw !== "false",
   );
+  // Colour vision is the viewer's, not the map's, so a share link doesn't carry it.
+  const [storedBathymetryPalette, setBathymetryPalette] = usePersistentState(
+    "bathymetryPalette",
+    defaultBathymetryPalette,
+  );
+  const bathymetryPalette = Object.hasOwn(
+    bathymetryPalettes,
+    storedBathymetryPalette,
+  )
+    ? storedBathymetryPalette
+    : defaultBathymetryPalette;
+  // The NONNA sounding under the latest click: depth null where CHS has none.
+  const [depthReading, setDepthReading] = useState();
+  const depthRequest = useRef();
+  // null clears it.
+  const readDepthAt = useCallback((lngLat) => {
+    depthRequest.current?.abort();
+    if (!lngLat) {
+      setDepthReading(undefined);
+      return;
+    }
+    const { lng, lat } = lngLat;
+    const at = [lng, lat];
+    const controller = new AbortController();
+    depthRequest.current = controller;
+    setDepthReading({ lngLat: at, pending: true });
+    // ~1 m: finer only splits the API cache.
+    const params = new URLSearchParams({
+      lon: lng.toFixed(5),
+      lat: lat.toFixed(5),
+    });
+    fetchJson(`${server}/depth?${params}`, { signal: controller.signal })
+      .then(({ depth, resolution, source }) =>
+        setDepthReading({ lngLat: at, depth, resolution, source }),
+      )
+      .catch((error) => {
+        if (error.name === "AbortError") return;
+        setDepthReading(undefined);
+        reportError("NONNA depth fetch failed", error);
+      });
+  }, []);
+  // The legend's depth tool: while on, a map click reads the depth there and
+  // nothing else. Off with the depth layer, which owns the reading.
+  const [depthToolOn, setDepthToolOn] = useState(false);
+  const depthToolActive = depthToolOn && bathymetryVisible;
+  const setDepthToolActive = useCallback(
+    (on) => {
+      setDepthToolOn(on);
+      if (!on) readDepthAt(null);
+    },
+    [readDepthAt],
+  );
   // The param is the switch the user sees ('globe=true'), not the internal value.
   const [projection, setProjection] = useUrlSeededPersistentState(
     "projection",
@@ -152,6 +315,14 @@ export default function MapStateProvider({ children }) {
   // mode is 'box', 'polygon', 'clear', or 'shape' with a ready-made `ring`
   // (a region picked by name); the nonce lets the same mode be re-requested.
   const [drawRequest, setDrawRequest] = useState();
+  // Map.jsx reports tiles it gave up retrying; the banner's Retry asks it to
+  // try them again.
+  const [tilesFailed, setTilesFailed] = useState(false);
+  const [tileRetryRequest, setTileRetryRequest] = useState(0);
+  const requestTileRetry = useCallback(
+    () => setTileRetryRequest((n) => n + 1),
+    [],
+  );
   // For a caller with no click to give (the tips tour). Answered once the map
   // has settled, so a camera move requested alongside it lands first.
   const [featureQueryRequest, setFeatureQueryRequest] = useState();
@@ -207,12 +378,11 @@ export default function MapStateProvider({ children }) {
     urlParams.get("scrubTime") || new Date().toISOString().split("T")[0],
   );
   const debouncedScrubTime = useDebounce(scrubTime, 250);
-  // parseInt('all') is NaN, so TRAIL_ALL must match before the numeric parse
-  // or the 'all' trail silently reverts on reload.
+  // Off-menu values (old links' 'all') fall back, or the select would show a
+  // window the map isn't drawing.
   const [trailingDays, setTrailingDays] = useState(() => {
-    const trail = urlParams.get("trail");
-    if (trail === TRAIL_ALL) return TRAIL_ALL;
-    return Number.parseInt(trail) || defaultTrailingDays;
+    const days = Number.parseInt(urlParams.get("trail"));
+    return trailingWindowOptions.includes(days) ? days : defaultTrailingDays;
   });
 
   // An empty ?layers= is how older links said "all off", i.e. exclude all.
@@ -265,8 +435,6 @@ export default function MapStateProvider({ children }) {
     setDataLayerChoices({});
   }
 
-  const { zoom } = mapView;
-
   // A failed legend fetch leaves the current ramp in place; loadLegend() is
   // exposed for the retry banner. legendLoading exists because "no ranges yet"
   // and "no data matches" are otherwise indistinguishable.
@@ -309,9 +477,9 @@ export default function MapStateProvider({ children }) {
     loadLegend(mapQueryString);
   }, [mapQueryString, loadLegend]);
 
-  // Data is kept when toggled off so re-showing it is instant.
+  // Fetched with the layer off too: a map click lists the grids over it, and
+  // re-showing the layer is instant. Tens of boxes, so it costs little.
   useEffect(() => {
-    if (!griddapCoverageVisible) return;
     const controller = new AbortController();
     fetch(`${server}/griddapCoverage?${mapQueryString}`, {
       signal: controller.signal,
@@ -324,69 +492,24 @@ export default function MapStateProvider({ children }) {
         reportError("griddap coverage fetch failed", error);
       });
     return () => controller.abort();
-  }, [mapQueryString, griddapCoverageVisible]);
-
-  // Derived during render, not mirrored by an effect, which would paint one
-  // frame with the previous zoom's domain.
-  const currentRangeLevel = useMemo(
-    () => getCurrentRangeLevel(rangeLevels, zoom),
-    [rangeLevels, zoom],
-  );
-
-  // Below the marker tier coverage counts merge into the main hex ramp.
-  const currentCoverageRangeLevel = useMemo(
-    () =>
-      coverageRangeLevels && isMarkerTier(zoom)
-        ? coverageRangeLevels.zoom1
-        : undefined,
-    [coverageRangeLevels, zoom],
-  );
-
-  // Quantized and debounced at the source (Map.jsx refreshViewportHexRange);
-  // the setter drops equal values so a re-report can't re-render the legend.
-  const [viewportHexRange, setViewportHexRangeState] = useState();
-  const setViewportHexRange = useCallback((range) => {
-    setViewportHexRangeState((previous) =>
-      rangesEqual(previous, range) ? previous : range,
-    );
-  }, []);
-
-  // Below the marker tier every cell kind is summed into the hexes layer; at
-  // the marker tier only coverage cells remain, with their own tier.
-  const globalHexRangeLevel = isMarkerTier(zoom)
-    ? currentCoverageRangeLevel
-    : currentRangeLevel;
-
-  // The visible extent wins: a catalogue-wide domain paints a zoomed-in view
-  // in one flat shade. Global is the fallback before the first measurement or
-  // with too few hexes on screen.
-  const hexRangeLevel = viewportHexRange || globalHexRangeLevel;
+  }, [mapQueryString]);
 
   const value = {
-    loading,
-    setLoading,
-    reportFirstPaint,
-    firstPaintPending,
-    loadingLayers,
-    setLoadingLayers,
-    mapLoaded,
-    mapView,
-    setMapView,
-    zoom,
     rangeLevels,
     legendLoading,
     coverageRangeLevels,
-    currentRangeLevel,
-    hexRangeLevel,
-    // Lets the legend explain why its numbers move with the camera.
-    hexRangeScaledToView: Boolean(viewportHexRange),
-    setViewportHexRange,
     griddapCoverageVisible,
     setGriddapCoverageVisible,
     dataLayersVisible,
     setDataLayersVisible,
     bathymetryVisible,
     setBathymetryVisible,
+    bathymetryPalette,
+    setBathymetryPalette,
+    depthReading,
+    readDepthAt,
+    depthToolActive,
+    setDepthToolActive,
     projection,
     setProjection,
     // Read-only outside: flipped through toggleTrackLines, not the raw setter.
@@ -411,6 +534,10 @@ export default function MapStateProvider({ children }) {
     zoomToGeometry,
     drawRequest,
     requestDraw,
+    tilesFailed,
+    setTilesFailed,
+    tileRetryRequest,
+    requestTileRetry,
     featureQueryRequest,
     requestFeatureQueryAt,
     pendingDatasetZoom,
@@ -420,15 +547,18 @@ export default function MapStateProvider({ children }) {
     featureQuery,
     sharedFeatureQueryAt,
     setFeatureQuery,
-    mapDatasetPKs,
-    setMapDatasetPKs,
     mapQueryString,
     loadLegend: () => loadLegend(mapQueryString),
   };
 
   return (
     <MapStateContext.Provider value={value}>
-      {children}
+      <MapViewProvider
+        rangeLevels={rangeLevels}
+        coverageRangeLevels={coverageRangeLevels}
+      >
+        {children}
+      </MapViewProvider>
     </MapStateContext.Provider>
   );
 }

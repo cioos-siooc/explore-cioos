@@ -8,7 +8,7 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import isEmpty from "lodash-es/isEmpty";
 
@@ -21,23 +21,33 @@ import {
   createSelectionQueryString,
   datasetMatchesUrlKey,
   datasetUrlKey,
-  formatErddapServerName,
   selectionFromSearchParams,
+  useChanged,
   useDebounce,
 } from "../../utilities.jsx";
-import erddapServersJSONfile from "../../erddapServers.json";
 import { useFilters } from "../filters/FilterProvider.jsx";
-import { useMapState } from "../map/MapStateProvider.jsx";
+import { useMapState, useViewportBounds } from "../map/MapStateProvider.jsx";
 import { GROUP_NONE, isGroupDimension } from "../datasetGroups.js";
+import { GROUP_SIZE_SORT } from "../datasetSort.js";
 import { allDataLayersOn, datasetInDataLayers } from "../dataLayers.js";
 import {
   PERIOD_PARAM,
+  BEFORE_PARAM,
+  DEFAULT_ROW_LIMIT,
+  ROWS_PARAM,
+  parseRowLimit,
   RECORD_PARAM,
+  STEP_PARAM,
   TAB_PARAM,
   parsePeriod,
   withoutPreviewParams,
 } from "./previewParams.js";
 import { useViewportDatasetPks } from "./viewportDatasetPks.js";
+import {
+  PREVIEW_ERROR,
+  networkPreviewError,
+  previewErrorFrom,
+} from "../../components/Controls/DatasetPreview/previewErrors.js";
 
 const SelectionContext = createContext();
 
@@ -54,23 +64,6 @@ const PLATFORMLESS_DATASET_TYPES = new Set([
 const isPlatformlessDataset = (row) =>
   PLATFORMLESS_DATASET_TYPES.has(row.cdm_data_type) ||
   row.source_type === "obis";
-
-// `query` is already lowercased. Shared by the list and the map narrowing so
-// both agree on what a search term keeps.
-function datasetMatchesSearch(row, query, language) {
-  return [
-    row.title,
-    row.cdm_data_type,
-    formatErddapServerName(
-      row.erddap_server_url || row.erddap_url,
-      language,
-      erddapServersJSONfile,
-    ),
-  ]
-    .join(" ")
-    .toLowerCase()
-    .includes(query);
-}
 
 function datasetInLanguage(point, language) {
   return {
@@ -92,8 +85,6 @@ export default function SelectionProvider({ children }) {
     zoomToGeometry,
     pendingDatasetZoom,
     setPendingDatasetZoom,
-    mapView,
-    setMapDatasetPKs,
     dataLayers,
   } = useMapState();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -113,12 +104,20 @@ export default function SelectionProvider({ children }) {
   const [polygon, setPolygon] = useState(() =>
     selectionFromSearchParams(initialParams),
   );
-  // The place an area filter was picked from ({name, cgndbid, ring}). It names
-  // the filter only while the filter is that very ring: any edit or new
-  // drawing sets a new array, and the name goes with it.
-  const [areaPlaceShape, setAreaPlace] = useState();
+  // The place an area filter was picked from ({name, cgndbid, ring}), seeded
+  // from a link's ?place=. It names the filter only while the filter is still
+  // that ring: compared by value, since the draw control hands back copies.
+  const [areaPlaceShape, setAreaPlace] = useState(() => {
+    const name = initialParams.get("place");
+    const ring = name && selectionFromSearchParams(initialParams);
+    return ring
+      ? { name, cgndbid: initialParams.get("placeId") || undefined, ring }
+      : undefined;
+  });
   const areaPlace =
-    polygon && areaPlaceShape?.ring === polygon ? areaPlaceShape : undefined;
+    polygon && String(areaPlaceShape?.ring) === String(polygon)
+      ? areaPlaceShape
+      : undefined;
   const [pointsToDownload, setPointsToDownload] = useState();
   // Debounced so sweeping the cursor across the list doesn't repaint the map
   // highlight per card crossed (and flash "all datasets" in the gaps).
@@ -167,11 +166,19 @@ export default function SelectionProvider({ children }) {
   // Seeded from the URL because a shared link arrives with the record open,
   // and true until the payload lands so the modal shows a spinner, not "no data".
   const [recordLoading, setRecordLoading] = useState(() =>
-    Boolean(initialParams.get(RECORD_PARAM)),
+    initialParams.has(RECORD_PARAM),
   );
   const [datasetPreview, setDatasetPreview] = useState();
-  const [datasetTitleSearchText, setDatasetTitleSearchText] = useState(
-    () => initialParams.get("search") || "",
+  // Why the last /preview came back with nothing, or undefined when it did not.
+  // Set and cleared in the same tick as datasetPreview, so the modal can never
+  // hold one record's rows beside another's excuse.
+  const [previewError, setPreviewError] = useState();
+  // The ERDDAP request /preview is waiting on, so the modal can show it running.
+  const [previewQuery, setPreviewQuery] = useState();
+  const [previewAttempt, setPreviewAttempt] = useState(0);
+  const retryPreview = useCallback(
+    () => setPreviewAttempt((attempt) => attempt + 1),
+    [],
   );
   const [combinedQueries, setCombinedQueries] = useState([]);
   const [onlyInView, setOnlyInView] = useState(
@@ -184,6 +191,11 @@ export default function SelectionProvider({ children }) {
     const initialGroupBy = initialParams.get("groupBy");
     return isGroupDimension(initialGroupBy) ? initialGroupBy : GROUP_NONE;
   });
+  // Here too so the "what's here" card can follow the list's order. Null
+  // until picked: useListSort supplies the filter-aware default.
+  const grouped = isGroupDimension(groupBy);
+  const [listSort, setListSort] = useState(grouped ? GROUP_SIZE_SORT : null);
+  if (useChanged(grouped)) setListSort(grouped ? GROUP_SIZE_SORT : null);
 
   // Falls back to the coverage bbox, the only one grids carry.
   const datasetBounds = useMemo(
@@ -197,23 +209,7 @@ export default function SelectionProvider({ children }) {
     [pointsData],
   );
 
-  // Platform types the map can draw a platform-coloured marker for under the
-  // active filters; the legend keys off this so it never advertises a colour
-  // that isn't on the map (e.g. 'spacecraft', which only grids carry).
-  const platformsAvailable = useMemo(
-    () =>
-      [
-        ...new Set(
-          pointsData
-            .filter((row) => !isPlatformlessDataset(row))
-            .map((row) => row.platform)
-            .filter(Boolean),
-        ),
-      ].sort(),
-    [pointsData],
-  );
-
-  const viewportBounds = useDebounce(mapView?.bounds, 300);
+  const viewportBounds = useDebounce(useViewportBounds(), 300);
 
   // The instant answer, used until the server's exact one for this view lands
   // (or where it can't ask).
@@ -233,31 +229,39 @@ export default function SelectionProvider({ children }) {
   });
   const datasetsInViewPks = exactInViewPks ?? bboxInViewPks;
 
+  // Platform types the map draws a platform-coloured marker for in this view
+  // under the active filters; the legend keys off this so it never advertises
+  // a colour that isn't on screen (e.g. 'spacecraft', which only grids carry).
+  const platformsAvailable = useMemo(
+    () =>
+      [
+        ...new Set(
+          pointsData
+            .filter(
+              (row) =>
+                !isPlatformlessDataset(row) && datasetsInViewPks.has(row.pk),
+            )
+            .map((row) => row.platform)
+            .filter(Boolean),
+        ),
+      ].sort(),
+    [pointsData, datasetsInViewPks],
+  );
+
   // Derived here rather than in DatasetsTable so the counters reflect it too.
   // The data-layer switches narrow it as well, so the list never offers
   // datasets absent from the map (Grid datasets belong to no switch).
   const filteredDatasets = useMemo(() => {
-    const query = datasetTitleSearchText.toLowerCase();
-    const hasSearch = !isEmpty(datasetTitleSearchText);
     const layersNarrowed = !allDataLayersOn(dataLayers);
-    if (!hasSearch && !onlyInView && !layersNarrowed) return pointsData;
+    if (!onlyInView && !layersNarrowed) return pointsData;
     return pointsData.filter((row) => {
       if (layersNarrowed && !datasetInDataLayers(row, dataLayers)) return false;
-      if (onlyInView && !datasetsInViewPks.has(row.pk)) return false;
-      if (!hasSearch) return true;
-      return datasetMatchesSearch(row, query, i18n.language);
+      return !onlyInView || datasetsInViewPks.has(row.pk);
     });
-  }, [
-    pointsData,
-    datasetTitleSearchText,
-    onlyInView,
-    datasetsInViewPks,
-    dataLayers,
-    i18n.language,
-  ]);
+  }, [pointsData, onlyInView, datasetsInViewPks, dataLayers]);
 
-  // Over filteredDatasets rather than pointsData: the title search and the
-  // data-layer switches narrow only client-side.
+  // Over filteredDatasets rather than pointsData: the data-layer switches
+  // narrow only client-side.
   const inViewCount = useMemo(
     () =>
       filteredDatasets.filter((row) => datasetsInViewPks.has(row.pk)).length,
@@ -269,11 +273,10 @@ export default function SelectionProvider({ children }) {
     [filteredDatasets],
   );
 
-  // For routes that answer about the filtered data rather than draw it: the
-  // search, "only in view" and data-layer switches are client-side, so this
-  // list is how they reach the API. Undefined when filteredDatasets is
-  // pointsData itself (nothing narrows). Not mapDatasetPks: that one drops
-  // "only in view", which would rewrite every tile URL on every pan.
+  // For routes that answer about the filtered data rather than draw it:
+  // "only in view" and the data-layer switches are client-side, so this list
+  // is how they reach the API. Undefined when filteredDatasets is pointsData
+  // itself (nothing narrows).
   const filteredDatasetPks = useMemo(
     () =>
       filteredDatasets === pointsData
@@ -296,25 +299,6 @@ export default function SelectionProvider({ children }) {
         .map((entry) => ({ ...entry.row, selected: true })),
     [shortlist],
   );
-
-  // Undefined while nothing narrows leaves the tile/legend/coverage queries as
-  // the filters wrote them. Only the search narrows it: the data-layer switches
-  // already reach the map via the tile query, and "only in view" would rewrite
-  // every map query on every pan. Each distinct search text is a fresh round of
-  // map requests, which is why every search box submits on Enter rather than
-  // publishing as typed.
-  const mapDatasetPks = useMemo(() => {
-    const query = datasetTitleSearchText.toLowerCase();
-    const hasSearch = !isEmpty(datasetTitleSearchText);
-    if (!hasSearch) return undefined;
-    return pointsData
-      .filter((row) => datasetMatchesSearch(row, query, i18n.language))
-      .map((row) => row.pk);
-  }, [pointsData, datasetTitleSearchText, i18n.language]);
-
-  useEffect(() => {
-    setMapDatasetPKs(mapDatasetPks);
-  }, [mapDatasetPks, setMapDatasetPKs]);
 
   // The open dataset page lives in the URL so Back/Forward move through it
   // natively. A filter that excludes the open dataset doesn't close its page:
@@ -396,7 +380,8 @@ export default function SelectionProvider({ children }) {
     [setSearchParams],
   );
 
-  const inspectRecordID = searchParams.get(RECORD_PARAM) || undefined;
+  // "" is a record too: a dataset's one unnamed series.
+  const inspectRecordID = searchParams.get(RECORD_PARAM) ?? undefined;
   const periodParam = searchParams.get(PERIOD_PARAM) || undefined;
   const inspectRecordPeriod = useMemo(
     () => parsePeriod(periodParam),
@@ -410,12 +395,17 @@ export default function SelectionProvider({ children }) {
     (recordId, { replace = false, period } = {}) => {
       // Set before navigating so the modal never renders "no data" in the
       // frame before the fetch starts.
-      if (recordId) setRecordLoading(true);
+      if (recordId != null) setRecordLoading(true);
       setSearchParams(
         (previous) => {
-          if (!recordId) return withoutPreviewParams(previous);
+          if (recordId == null) return withoutPreviewParams(previous);
           const next = new URLSearchParams(previous);
           next.set(RECORD_PARAM, recordId);
+          // A profile id belongs to the record it came from: carrying one to
+          // the next station names a cast that station never took, and
+          // /preview answers NO_DATA for it.
+          next.delete(STEP_PARAM);
+          next.delete(BEFORE_PARAM);
           if (period) next.set(PERIOD_PARAM, `${period.start}~${period.end}`);
           else next.delete(PERIOD_PARAM);
           return next;
@@ -561,19 +551,26 @@ export default function SelectionProvider({ children }) {
     });
   }, [pointsData]);
 
+  // Keyed on the string: the catalog load renews `query` once its debounced
+  // copies settle, with nothing changed, and the whole result list (1.8 MB)
+  // was fetched twice on every cold load.
+  const pointQueryString = useMemo(
+    () =>
+      [
+        createDataFilterQueryString(query),
+        polygon && createSelectionQueryString(polygon),
+      ]
+        .filter((e) => e)
+        .join("&"),
+    [query, polygon],
+  );
+
   // Waits for the catalog so filters are hydrated from the URL first, but not
   // for a non-empty EOV list: OBIS datasets carry no EOVs, so an OBIS-only
   // database would never query. catalogLoaded resolves even when fetches fail.
   useEffect(() => {
     if (catalogLoaded) {
-      const filtersQuery = createDataFilterQueryString(query);
-      let shapeQuery = [];
-      if (polygon) {
-        shapeQuery = createSelectionQueryString(polygon);
-      }
-      const combinedQueries = [filtersQuery, shapeQuery]
-        .filter((e) => e)
-        .join("&");
+      const combinedQueries = pointQueryString;
       // An open dataset page survives a filter change; it closes only if the
       // new results exclude it (see the pointsData effect).
       // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing effect; converting to render-phase adjustment is a behaviour change, tracked separately
@@ -616,7 +613,7 @@ export default function SelectionProvider({ children }) {
         controller.abort();
       };
     }
-  }, [query, polygon, catalogLoaded, pointsAttempt]);
+  }, [pointQueryString, catalogLoaded, pointsAttempt]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -694,41 +691,108 @@ export default function SelectionProvider({ children }) {
   // language change and fresh identities would refetch payloads up to 59 MB.
   // A record left with no dataset is cleaned up by setInspectDataset, not here,
   // or a cold shared link would lose its record before its dataset loads.
-  const inspectDatasetId = inspectDataset?.dataset_id;
+  // Until the catalogue resolves the dataset, a record link's own dataset id
+  // is enough to start /preview: the slowest leg of opening a shared plot is
+  // ERDDAP, and it need not wait behind the catalogue.
+  const inspectDatasetId =
+    inspectDataset?.dataset_id ??
+    (inspectRecordID !== undefined ? searchParams.get("dataset") : null) ??
+    undefined;
+  // Which profile INSIDE the record is drawn. Read here rather than in
+  // usePreviewPlotParams: it changes what is fetched, not how the rows are
+  // drawn, so it rides this fetch instead of a second one — one request, one
+  // previewError, one recordLoading.
+  const inspectRecordStep = searchParams.get(STEP_PARAM) || undefined;
+  const inspectRowLimit = parseRowLimit(searchParams.get(ROWS_PARAM));
+  // A step or a period already says which rows; /preview would ignore it.
+  const inspectBefore =
+    inspectRecordStep || inspectRecordPeriod
+      ? undefined
+      : searchParams.get(BEFORE_PARAM) || undefined;
 
   useEffect(() => {
-    if (!inspectDatasetId || !inspectRecordID) return;
+    if (!inspectDatasetId || inspectRecordID === undefined) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing effect; converting to render-phase adjustment is a behaviour change, tracked separately
     setRecordLoading(true);
-    const previewUrl = `${server}/preview?dataset=${encodeURIComponent(
-      inspectDatasetId,
-    )}&profile=${encodeURIComponent(inspectRecordID)}${
-      inspectRecordPeriod
+    const previewUrl =
+      `${server}/preview?dataset=${encodeURIComponent(inspectDatasetId)}` +
+      `&profile=${encodeURIComponent(inspectRecordID)}` +
+      (inspectRecordStep
+        ? `&at=${encodeURIComponent(inspectRecordStep)}`
+        : "") +
+      (inspectRowLimit !== DEFAULT_ROW_LIMIT
+        ? `&limit=${inspectRowLimit}`
+        : "") +
+      (inspectBefore ? `&before=${encodeURIComponent(inspectBefore)}` : "") +
+      (inspectRecordPeriod
         ? `&timeMin=${inspectRecordPeriod.start}T00:00:00Z&timeMax=${inspectRecordPeriod.end}T23:59:59Z`
-        : ""
-    }`;
+        : "");
+    // A record switched mid-flight must not show the previous one's request.
+    let current = true;
+    setPreviewQuery(undefined);
+    // Answered from the database alone, so it lands while /preview still waits
+    // on ERDDAP. Best effort: without it the modal just names the step.
+    fetch(previewUrl.replace("/preview?", "/preview/query?"))
+      .then((response) => (response.ok ? response.json() : null))
+      .catch(() => null)
+      .then((body) => {
+        if (current && typeof body?.erddapQuery === "string") {
+          setPreviewQuery(body.erddapQuery);
+        }
+      });
     fetch(previewUrl)
       .then((response) => {
-        if (response.ok) return response.json();
-        // 404 RECORD_NOT_FOUND/NO_DATA is an expected empty record; 5xx is an
-        // outage worth reporting.
-        if (response.status >= 500) {
-          reportError(
-            `preview upstream failure (${response.status})`,
-            new Error(previewUrl),
-          );
+        if (response.ok) {
+          return response.json().then((preview) => ({ preview }));
         }
-        return undefined;
-      })
-      .then((preview) => {
-        setDatasetPreview(preview);
-        setRecordLoading(false);
+        // /preview says WHY it refused — four codes — and the modal has a
+        // sentence for each. The body is read here rather than discarded: a
+        // failure with no reason is the one thing the modal cannot explain.
+        // Anything that is not JSON (a proxy's HTML 502) reads as no body,
+        // which previewErrorFrom answers from the status alone.
+        return response
+          .json()
+          .catch(() => null)
+          .then((body) => ({
+            previewError: previewErrorFrom(response.status, body),
+          }));
       })
       .catch((error) => {
         reportError("preview fetch failed", error);
+        return { previewError: networkPreviewError() };
+      })
+      .then(({ preview, previewError: failure }) => {
+        // Cleared together, always: a failure that left the previous record's
+        // rows in state showed them under the new record's title.
+        setDatasetPreview(preview);
+        setPreviewError(failure);
         setRecordLoading(false);
+        // An outage is worth reporting; an empty or unknown record is not. A
+        // failure carrying its erddapQuery was declared, and reported, by the
+        // API; only one with no answer from the API (a proxy's 502/504) is
+        // reported from here, under one title so outages group.
+        if (
+          failure?.code === PREVIEW_ERROR.ERDDAP_UNAVAILABLE &&
+          !failure.erddapQuery
+        ) {
+          reportError(
+            "preview upstream failure",
+            new Error("/preview gave no answer"),
+          );
+        }
       });
-  }, [inspectRecordID, inspectDatasetId, inspectRecordPeriod]);
+    return () => {
+      current = false;
+    };
+  }, [
+    inspectRecordID,
+    inspectDatasetId,
+    inspectRecordStep,
+    inspectRecordPeriod,
+    inspectRowLimit,
+    inspectBefore,
+    previewAttempt,
+  ]);
 
   const value = {
     polygon,
@@ -764,13 +828,14 @@ export default function SelectionProvider({ children }) {
     // Both halves deliberately: recordLoading is seeded true by a shared link,
     // so ORing it would leave an empty modal open forever if the link's
     // dataset never resolves.
-    showPreviewModal: Boolean(inspectDataset && inspectRecordID),
+    showPreviewModal: Boolean(inspectDataset) && inspectRecordID !== undefined,
+    previewError,
+    previewQuery,
+    retryPreview,
     recordLoading,
     setRecordLoading,
     datasetPreview,
     setDatasetPreview,
-    datasetTitleSearchText,
-    setDatasetTitleSearchText,
     filteredDatasets,
     filteredDatasetPks,
     platformsAvailable,
@@ -781,6 +846,8 @@ export default function SelectionProvider({ children }) {
     setOnlyInView,
     groupBy,
     setGroupBy,
+    listSort,
+    setListSort,
     combinedQueries,
     handleSelectDataset,
   };

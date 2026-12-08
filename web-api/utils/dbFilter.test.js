@@ -189,6 +189,29 @@ test("obisNodes and erddapServers OR together only when both are set", async () 
   assert.doesNotMatch(serversOnly.shared.toString(), /obis_nodes/);
 });
 
+test("a portal's OBIS records join the Data Portal OR", async () => {
+  const any = await createDBFilter({
+    obisNodes: "n1",
+    obisCatalogues: "CIOOS Pacific",
+  });
+  assert.match(
+    any.shared.toString(),
+    /\(d\.obis_nodes && .* OR \(d\.source_type = 'obis' AND coalesce\(d\.ckan_sources, ARRAY\[d\.ckan_owner\]\) && '\{"CIOOS Pacific"\}'\)\)/,
+  );
+
+  const ownerOnly = await createDBFilter({ obisCatalogues: "SLGO" });
+  assert.match(ownerOnly.shared.toString(), /^\(d\.source_type = 'obis' AND /);
+  assert.equal(ownerOnly.datasetLevelOnly, true);
+});
+
+test("excludeObisCatalogues drops only that source's OBIS records", async () => {
+  const f = await createDBFilter({ excludeObisCatalogues: "SLGO" });
+  assert.match(
+    f.shared.toString(),
+    /NOT coalesce\(d\.source_type = 'obis' AND coalesce\(d\.ckan_sources, ARRAY\[d\.ckan_owner\]\) && '\{"SLGO"\}', false\)/,
+  );
+});
+
 test("excludeEovs drops at both levels and keeps datasets with no EOVs", async () => {
   const f = await createDBFilter({ excludeEovs: "salinity" });
   const clause = /NOT coalesce\(eovs && '\{"salinity"\}', false\)/;
@@ -345,6 +368,26 @@ test("realtimeOnly off or absent constrains nothing", async () => {
   }
 });
 
+test("search matches the stored vector, scoped to titles by default", async () => {
+  const f = await createDBFilter({ search: "sea temp" });
+  const sql = f.shared.toString();
+  assert.match(sql, /d\.search_tsv @@ dataset_search_query\('sea temp'\)/);
+  assert.match(sql, /ts_filter\(d\.search_tsv, \('\{a\}'\)::"char"\[\]\)/);
+  assert.equal(f.profileOnly.toString(), "TRUE");
+});
+
+test("searchIn=all widens the scope to every weight", async () => {
+  const f = await createDBFilter({ search: "sea", searchIn: "all" });
+  assert.match(f.shared.toString(), /'\{a,b,c,d\}'/);
+});
+
+test("a blank search constrains nothing", async () => {
+  for (const search of ["", "   "]) {
+    const f = await createDBFilter({ search, searchIn: "all" });
+    assert.equal(f.shared.toString(), "TRUE");
+  }
+});
+
 test("datasetLevelOnly holds only while every predicate reads cde.datasets", async () => {
   const datasetLevel = {
     platforms: "p",
@@ -358,6 +401,8 @@ test("datasetLevelOnly holds only while every predicate reads cde.datasets", asy
     erddapServers: "https://e",
     excludeErddapServers: "https://f",
     excludeObisNodes: "n2",
+    search: "salinity",
+    searchIn: "all",
   };
   assert.equal((await createDBFilter({})).datasetLevelOnly, true);
   assert.equal((await createDBFilter(datasetLevel)).datasetLevelOnly, true);

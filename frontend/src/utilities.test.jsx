@@ -1,23 +1,31 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 
 import {
+  formatDepthRange,
   abbreviateString,
   applyDatasetPKs,
+  areaFromBounds,
   capitalizeFirstLetter,
   coverPadding,
   createDataFilterQueryString,
   createSelectionQueryString,
+  datasetMatchesUrlKey,
   escapeHtml,
+  filterOptionLabel,
   formatDatasetCount,
   formatErddapServerName,
+  formatSize,
   formatSizeEstimate,
+  generateColorStops,
   getCurrentRangeLevel,
+  parseArea,
   toggleOptionExcluded,
   toggleOptionIncluded,
   polygonIsRectangle,
   sumSizeEstimates,
   polygonToWkt,
   quantizeCountRange,
+  viewportCountRange,
   rangesEqual,
   rangeLevelHasData,
   revealOffset,
@@ -26,7 +34,7 @@ import {
   splitTrackRuns,
   validateEmail,
 } from "./utilities.jsx";
-import { defaultQuery } from "./components/config.js";
+import { colorScale, defaultQuery } from "./components/config.js";
 import erddapServers from "./erddapServers.json";
 
 // defaultQuery lacks the *Selected arrays FilterProvider always supplies.
@@ -190,6 +198,35 @@ describe("createDataFilterQueryString", () => {
       expect(params.has("obisNodes")).toBe(false);
       expect(params.has("includeObis")).toBe(false);
     });
+
+    it("a portal's OBIS records keep OBIS in view, alone or beside its servers", () => {
+      const alone = new URLSearchParams(
+        createDataFilterQueryString(
+          makeQuery({
+            erddapServersSelected: servers(false),
+            obisCataloguesSelected: [selected("SLGO")],
+          }),
+        ),
+      );
+      expect(alone.get("obisCatalogues")).toBe("SLGO");
+      expect(alone.has("includeObis")).toBe(false);
+
+      const withServer = new URLSearchParams(
+        createDataFilterQueryString(
+          makeQuery({
+            erddapServersSelected: servers(true, false),
+            obisCataloguesSelected: [
+              selected("SLGO"),
+              excluded("CIOOS Pacific"),
+            ],
+          }),
+        ),
+      );
+      expect(withServer.get("erddapServers")).toBe("https://erddap0.example");
+      expect(withServer.get("obisCatalogues")).toBe("SLGO");
+      expect(withServer.get("excludeObisCatalogues")).toBe("CIOOS Pacific");
+      expect(withServer.has("includeObis")).toBe(false);
+    });
   });
 
   it("sends included and excluded options of one filter side by side", () => {
@@ -348,6 +385,50 @@ describe("the drawn selection round-trips through the url", () => {
       "POLYGON((-130 48, -120 48, -120 55, -130 55, -130 48))",
     );
   });
+
+  it("reads its own wkt back", () => {
+    expect(parseArea(polygonToWkt(freeform))).toEqual(freeform);
+  });
+});
+
+describe("parseArea", () => {
+  it("reads four numbers as west, south, east, north", () => {
+    const box = parseArea("-130, 48, -120, 55");
+    expect(polygonIsRectangle(box)).toBe(true);
+    expect(parseArea("-130 48 -120 55")).toEqual(box);
+    expect(box[0]).toEqual([-130, 48]);
+  });
+
+  it("closes an open wkt ring and keeps only the outer one", () => {
+    expect(
+      parseArea(
+        "polygon (( -130 48, -120 50, -125 55 ), (-128 50, -126 50, -127 51))",
+      ),
+    ).toEqual([
+      [-130, 48],
+      [-120, 50],
+      [-125, 55],
+      [-130, 48],
+    ]);
+  });
+
+  it.each([
+    ["a search", "oxygen"],
+    ["too few numbers", "-130, 48, -120"],
+    ["west past east", "-120, 48, -130, 55"],
+    ["off the globe", "-190, 48, -120, 55"],
+    ["a line", "POLYGON((-130 48, -120 50, -130 48))"],
+    ["a non-number", "POLYGON((-130 48, x 50, -125 55, -130 48))"],
+    ["a latitude past the pole", "POLYGON((-130 48, -120 95, -125 55))"],
+  ])("rejects %s", (_, text) => {
+    expect(parseArea(text)).toBeUndefined();
+  });
+
+  it("rejects bounds that are blank", () => {
+    expect(
+      areaFromBounds({ west: NaN, south: 48, east: -120, north: 55 }),
+    ).toBeUndefined();
+  });
 });
 
 describe("applyDatasetPKs", () => {
@@ -417,6 +498,33 @@ describe("string and count helpers", () => {
     );
   });
 
+  it("labels catalogue options from their translations, without t()", () => {
+    const t = vi.fn((key) => `t:${key}`);
+    const dataset = {
+      title: "ctd casts",
+      titleTranslated: { en: "ctd casts", fr: null },
+    };
+    expect(filterOptionLabel(dataset, true, t, "fr")).toBe("Ctd casts");
+    expect(
+      filterOptionLabel(
+        { ...dataset, titleTranslated: { en: "ctd casts", fr: "profils" } },
+        true,
+        t,
+        "fr",
+      ),
+    ).toBe("Profils");
+    expect(t).not.toHaveBeenCalled();
+  });
+
+  it("labels vocabulary options through t(), and untranslatable ones as-is", () => {
+    const t = vi.fn(() => "oxygen");
+    expect(filterOptionLabel({ title: "oxygenKey" }, true, t, "en")).toBe(
+      "Oxygen",
+    );
+    expect(filterOptionLabel({ title: "dfo" }, false, t, "en")).toBe("Dfo");
+    expect(t).toHaveBeenCalledTimes(1);
+  });
+
   it("neutralises markup in harvested text", () => {
     expect(escapeHtml('<img src=x onerror="alert(1)">')).toBe(
       "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;",
@@ -436,6 +544,24 @@ describe("string and count helpers", () => {
     // Before the total is known there is only one number to show.
     expect(formatDatasetCount(3, undefined)).toBe("3");
     expect(formatDatasetCount(1234, 5678, "en")).toBe("1,234 / 5,678");
+  });
+});
+
+describe("datasetMatchesUrlKey", () => {
+  const row = {
+    dataset_id: "ds1",
+    erddap_url: "https://erddap.cioosatlantic.ca/erddap",
+  };
+  const params = (server) => new URLSearchParams({ dataset: "ds1", server });
+
+  it("matches a link shared under a moved server's former URL", () => {
+    expect(datasetMatchesUrlKey(row, params("cioosatlantic-ca-erddap"))).toBe(
+      true,
+    );
+    expect(
+      datasetMatchesUrlKey(row, params("erddap-cioosatlantic-ca-erddap")),
+    ).toBe(true);
+    expect(datasetMatchesUrlKey(row, params("other-erddap"))).toBe(false);
   });
 });
 
@@ -470,6 +596,8 @@ describe("legend range helpers", () => {
 
   it("picks the tier covering the current zoom", () => {
     expect(getCurrentRangeLevel(rangeLevels, 3)).toBe(rangeLevels.zoom0);
+    expect(getCurrentRangeLevel(rangeLevels, 3.9)).toBe(rangeLevels.zoom0);
+    expect(getCurrentRangeLevel(rangeLevels, 4)).toBe(rangeLevels.zoom1);
     expect(getCurrentRangeLevel(rangeLevels, 6)).toBe(rangeLevels.zoom1);
     expect(getCurrentRangeLevel(rangeLevels, 9)).toBe(rangeLevels.zoom2);
   });
@@ -651,6 +779,13 @@ describe("formatSizeEstimate", () => {
     expect(formatSizeEstimate(0)).toBe("~0B");
   });
 
+  it("writes French sizes in octets with a decimal comma", () => {
+    expect(formatSizeEstimate(1.67 * 1024 ** 3, "fr")).toBe("~1,67Go");
+    expect(formatSizeEstimate(0, "fr")).toBe("~0o");
+    expect(formatSize(1.5 * 1024 ** 2, "fr")).toBe("1,5 Mo");
+    expect(formatSize(1.5 * 1024 ** 2, "en")).toBe("1.5 MB");
+  });
+
   it("shows a missing estimate as a dash, not zero bytes", () => {
     expect(formatSizeEstimate(null)).toBe("—");
     expect(formatSizeEstimate(undefined)).toBe("—");
@@ -671,5 +806,71 @@ describe("sumSizeEstimates", () => {
       size: null,
       partial: false,
     });
+  });
+});
+
+describe("generateColorStops", () => {
+  it.each([
+    [1, 1500],
+    [1, 2047],
+    [1, 100],
+    [3, 95_000],
+  ])("keeps every colour of a log ramp over [%d, %d]", (lo, hi) => {
+    const stops = generateColorStops(colorScale, [lo, hi]);
+    expect(stops.map((s) => s.color)).toEqual(colorScale);
+    stops
+      .slice(1)
+      .forEach((s, i) => expect(s.stop).toBeGreaterThan(stops[i].stop));
+    expect(stops[0].stop).toBe(lo);
+    expect(stops.at(-1).stop).toBe(hi);
+  });
+
+  it("samples the upper two thirds of the ramp across a narrow range", () => {
+    const last = colorScale.length - 1;
+    const first = Math.round(last / 3);
+    const stops = generateColorStops(colorScale, [1, 3]);
+    expect(stops.map((s) => s.stop)).toEqual([1, 2, 3]);
+    expect(stops.map((s) => s.color)).toEqual([
+      colorScale[first],
+      colorScale[Math.round((first + last) / 2)],
+      colorScale[last],
+    ]);
+  });
+
+  it("gives a one-value range the top colour", () => {
+    expect(generateColorStops(colorScale, [4, 4])).toEqual([
+      { stop: 4, color: colorScale.at(-1) },
+    ]);
+  });
+});
+
+describe("formatDepthRange", () => {
+  it("drops float noise: tenths near the surface, whole metres below 10 m", () => {
+    expect(formatDepthRange(0.079366, 9701.095795)).toBe("0.1 – 9701 m");
+    expect(formatDepthRange(1.9791, 691.5805)).toBe("2 – 692 m");
+  });
+
+  it("collapses a range that rounds to one depth", () => {
+    expect(formatDepthRange(0, 0.02)).toBe("0 m");
+  });
+
+  it("has nothing to say without depths", () => {
+    expect(formatDepthRange(null, undefined)).toBeUndefined();
+  });
+});
+
+describe("viewportCountRange", () => {
+  it("ramps to the 99th percentile and keeps the true max for the legend", () => {
+    const counts = [...Array.from({ length: 199 }, (_, i) => i + 1), 1e9];
+    // p99 of 200 cells is the 198th smallest (198), snapped up to 200.
+    expect(viewportCountRange(counts)).toEqual([1, 200, 1e9]);
+  });
+
+  it("is the plain min/max when too few cells to clamp", () => {
+    expect(viewportCountRange([40, 7, 900])).toEqual([7, 1000, 900]);
+  });
+
+  it("has no range without counts", () => {
+    expect(viewportCountRange([])).toBeUndefined();
   });
 });

@@ -45,6 +45,8 @@ CREATE TABLE datasets (
     dataset_id TEXT,
     erddap_url TEXT,
     platform TEXT,
+    -- Top-level NERC L06 ancestor of platform (diver -> organism).
+    platform_category TEXT,
     title TEXT,
     title_fr TEXT,
     summary TEXT,
@@ -53,6 +55,11 @@ CREATE TABLE datasets (
     organizations text[],
     eovs text[],
     ckan_id text,
+    -- The CKAN organization that owns the record (SLGO, CIOOS Pacific, …).
+    ckan_owner text,
+    -- Who within the owner published it (Hakai Institute, …); the owner itself
+    -- when none of its institutes did (state/portals.js shows both levels).
+    ckan_sources text[],
     timeseries_id_variable text,
     profile_id_variable text,
     trajectory_id_variable text,
@@ -99,14 +106,16 @@ CREATE TABLE datasets (
     wms_url text,
     -- lat clamped to +-85.06 (3857 pole blowup); lon_min > lon_max means
     -- antimeridian-crossing -> split into a two-envelope MultiPolygon.
+    -- ST_Envelope turns a single-point grid's zero-area box into a Point
+    -- (a Line when only one axis is degenerate) so the map can draw it.
     coverage_bbox geometry(Geometry,3857) GENERATED ALWAYS AS (
       CASE
         WHEN coverage_lon_min IS NULL OR coverage_lon_max IS NULL
           OR coverage_lat_min IS NULL OR coverage_lat_max IS NULL THEN NULL
         WHEN coverage_lon_min <= coverage_lon_max THEN
-          ST_Transform(ST_SetSRID(ST_MakeEnvelope(
+          ST_Transform(ST_SetSRID(ST_Envelope(ST_MakeEnvelope(
             coverage_lon_min, LEAST(GREATEST(coverage_lat_min, -85.06), 85.06),
-            coverage_lon_max, LEAST(GREATEST(coverage_lat_max, -85.06), 85.06)),
+            coverage_lon_max, LEAST(GREATEST(coverage_lat_max, -85.06), 85.06))),
             4326), 3857)
         ELSE
           ST_Transform(ST_SetSRID(ST_Collect(
@@ -127,6 +136,8 @@ CREATE TABLE datasets (
     -- license, ...), normalized and merged CKAN > OBIS > ERDDAP by
     -- harvester/cde_harvester/core/record_metadata.py. NULL until re-harvested.
     metadata jsonb,
+    cdm_altitude_proxy text, -- ERDDAP NC_GLOBAL: the column standing in for depth (e.g. PRES)
+    archive_url text, -- OBIS: the dataset's Darwin Core Archive on its IPT
     UNIQUE(dataset_id, erddap_url)
 );
 
@@ -370,7 +381,7 @@ CREATE TABLE trajectory_hexes (
     pk serial PRIMARY KEY,
     dataset_pk integer,
     trajectory_id text DEFAULT '',
-    -- 0 = cde.hexes_zoom_0 (100 km, z<5), 1 = cde.hexes_zoom_1 (10 km, z>=5).
+    -- 0 = cde.hexes_zoom_0 (100 km, z<4), 1 = cde.hexes_zoom_1 (10 km, z>=4).
     -- Each tier is aggregated independently so `days` is exact at both: summing
     -- the 10 km rows into a 100 km hex would count a day once per 10 km hex the
     -- platform crossed that day.
@@ -426,7 +437,7 @@ CREATE INDEX trajectory_hexes_depth_max_idx ON trajectory_hexes (depth_max);
 
 
 -- One row per (coarse hex, dataset, source): the three feature tables rolled
--- up to the grain the z<5 tiles and the legend's zoom0 ramp aggregate at. A
+-- up to the grain the z<4 tiles and the legend's zoom0 ramp aggregate at. A
 -- request whose filters are all dataset-level (dbFilter's datasetLevelOnly)
 -- reads this instead of re-unnesting every feature's day set: 685 k feature
 -- rows become ~35 k, a z2 tile 2.5 s -> 0.2 s. Rebuilt per load by
@@ -598,7 +609,7 @@ DROP TABLE IF EXISTS download_jobs;
 CREATE TABLE download_jobs (
     pk SERIAL PRIMARY KEY,
     time timestamp with time zone DEFAULT now(),
-    job_id text,
+    job_id text UNIQUE,
     email text,                                -- cleared 7 days after the job finishes
     email_domain text,                         -- kept, for usage statistics
     status text DEFAULT 'open'::text,

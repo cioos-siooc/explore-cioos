@@ -2,6 +2,8 @@
 get_metadata() call in __init__ makes no HTTP request."""
 
 import pandas as pd
+import pytest
+from cde_harvester.core.errors import EmptyVariableError
 from conftest import (
     DATASET_ID,
     ERDDAP_INFO_CSV,
@@ -35,6 +37,26 @@ class TestDatasetMetadataParsing:
     def test_cdm_data_type_parsed(self, mock_erddap_server):
         ds = _make_dataset(mock_erddap_server)
         assert ds.cdm_data_type == "TimeSeries"
+
+    def test_cdm_altitude_proxy_parsed(self, mock_erddap_server):
+        info_csv = ERDDAP_INFO_CSV.replace(
+            "attribute,NC_GLOBAL,title,",
+            "attribute,NC_GLOBAL,cdm_altitude_proxy,,PRES\nattribute,NC_GLOBAL,title,",
+        )
+        ds = _make_dataset(mock_erddap_server, info_csv=info_csv)
+        assert ds.cdm_altitude_proxy == "PRES"
+
+    def test_cdm_altitude_proxy_absent_is_none(self, mock_erddap_server):
+        ds = _make_dataset(mock_erddap_server)
+        assert ds.cdm_altitude_proxy is None
+
+    def test_cdm_altitude_proxy_empty_is_none(self, mock_erddap_server):
+        info_csv = ERDDAP_INFO_CSV.replace(
+            "attribute,NC_GLOBAL,title,",
+            "attribute,NC_GLOBAL,cdm_altitude_proxy,,\nattribute,NC_GLOBAL,title,",
+        )
+        ds = _make_dataset(mock_erddap_server, info_csv=info_csv)
+        assert ds.cdm_altitude_proxy is None
 
     def test_globals_dict_populated(self, mock_erddap_server):
         ds = _make_dataset(mock_erddap_server)
@@ -75,6 +97,27 @@ class TestDatasetMetadataParsing:
         [warning] = ds.warnings
         assert warning["code"] == "UNKNOWN_PLATFORM_VOCABULARY"
         assert warning["items"] == ["45217"]
+
+    @pytest.mark.parametrize(
+        ("platform", "vocabulary", "label", "category"),
+        [
+            ("diver", "https://vocab.nerc.ac.uk/collection/L06/current/", "diver", "organism"),
+            # Two levels under its category: sub-surface gliders < AUV < submersible.
+            ("sub-surface gliders", "L06", "sub-surface gliders", "submersible"),
+            ("ice-tethered subsurface profiling float", "L06",
+             "Ice-tethered subsurface profiling float", "cryosphere"),
+            ("glider", "https://mmisw.org/ont/ioos/platform", "autonomous underwater vehicle", "submersible"),
+        ],
+    )
+    def test_platform_keeps_the_l06_term_and_its_top_level_category(
+        self, mock_erddap_server, platform, vocabulary, label, category
+    ):
+        ds = _make_dataset(mock_erddap_server)
+        ds.globals.update(platform=platform, platform_vocabulary=vocabulary)
+        ds.platform = ds.get_platform_code()
+        ds.profile_ids = pd.DataFrame({"station_id": ["S1"], "latitude": [48.5], "longitude": [-125.0]})
+        assert ds.platform == label
+        assert ds.get_df()["platform_category"].item() == category
 
 
 class TestPlottingAttributes:
@@ -218,6 +261,12 @@ class TestTableVariables:
         by_name = {v["name"]: v for v in ds.table_variables}
         assert by_name["chlorophyll"]["ancillary_variables"] == "chlorophyll_qc"
 
+    def test_eovs_mark_the_variables_mapped_to_an_eov(self, mock_erddap_server):
+        ds = _make_dataset(mock_erddap_server)
+        by_name = {v["name"]: v for v in ds.table_variables}
+        assert by_name["temperature"]["eovs"] == ds.get_eov_variables()["temperature"]
+        assert by_name["latitude"]["eovs"] == []
+
     def test_entries_are_json_serialisable(self, mock_erddap_server):
         # It lands in a jsonb column via a Python-repr CSV round trip, so a
         # numpy scalar leaking in here fails far downstream in the loader.
@@ -280,6 +329,12 @@ class TestDatasetGetDf:
         for col in required:
             assert col in df.columns
 
+    def test_get_df_carries_cdm_altitude_proxy(self, mock_erddap_server):
+        ds = _make_dataset(mock_erddap_server)
+        ds.profile_ids = pd.DataFrame({"station_id": ["S1"], "latitude": [48.5], "longitude": [-125.0]})
+        ds.cdm_altitude_proxy = "PRES"
+        assert ds.get_df()["cdm_altitude_proxy"].tolist() == ["PRES"]
+
 
 class TestGetProfileIds:
     def test_all_missing_cf_role_still_yields_one_row_per_feature(self, mock_erddap_server):
@@ -306,6 +361,66 @@ class TestGetProfileIds:
         assert len(profile_ids) == 1
         assert profile_ids.loc[0, "time_min"] == "2020-01-01T00:00:00Z"
         assert profile_ids.loc[0, "time_max"] == "2021-01-01T00:00:00Z"
+
+    def test_byte_container_cf_role_is_one_feature_without_a_query(self, mock_erddap_server):
+        """seagull-erddap's IOOS `platform` container is a dataless byte: one
+        feature per dataset, no full-dataset scan to discover it."""
+        from io import StringIO
+        info_csv = ERDDAP_INFO_CSV.replace(
+            "variable,station_id,,String,", "variable,station_id,,byte,"
+        )
+        queries = []
+
+        def _erddap_csv_to_df(url, skiprows=None, dataset=None):
+            if "/info/" in url:
+                return pd.read_csv(StringIO(info_csv)).fillna("")
+            queries.append(url)
+            return pd.DataFrame()
+
+        mock_erddap_server.erddap_csv_to_df.side_effect = _erddap_csv_to_df
+        from cde_harvester.sources.erddap.dataset import Dataset
+        profile_ids = Dataset(mock_erddap_server, DATASET_ID).get_profile_ids()
+
+        assert queries == []
+        assert list(profile_ids.columns) == ["station_id"]
+        assert len(profile_ids) == 1
+
+    def test_timeseries_id_on_time_is_refused_without_a_query(self, mock_erddap_server):
+        """distinct() of a timeseries_id on time enumerates every record."""
+        from io import StringIO
+        info_csv = ERDDAP_INFO_CSV.replace(
+            "attribute,station_id,cf_role,,timeseries_id",
+            "attribute,time,cf_role,,timeseries_id",
+        )
+        queries = []
+
+        def _erddap_csv_to_df(url, skiprows=None, dataset=None):
+            if "/info/" in url:
+                return pd.read_csv(StringIO(info_csv)).fillna("")
+            queries.append(url)
+            return pd.DataFrame()
+
+        mock_erddap_server.erddap_csv_to_df.side_effect = _erddap_csv_to_df
+        from cde_harvester.sources.erddap.dataset import Dataset
+        dataset = Dataset(mock_erddap_server, DATASET_ID)
+
+        assert len(dataset.get_profile_ids()) == 0
+        assert queries == []
+        assert "timeseries_id is on time" in dataset.no_features_reason
+
+    def test_no_cf_role_explains_the_empty_result(self, mock_erddap_server):
+        from io import StringIO
+        info_csv = "\n".join(
+            line for line in ERDDAP_INFO_CSV.splitlines() if "cf_role" not in line
+        )
+        mock_erddap_server.erddap_csv_to_df.side_effect = (
+            lambda url, skiprows=None, dataset=None: pd.read_csv(StringIO(info_csv)).fillna("")
+        )
+        from cde_harvester.sources.erddap.dataset import Dataset
+        dataset = Dataset(mock_erddap_server, DATASET_ID)
+
+        assert len(dataset.get_profile_ids()) == 0
+        assert "No variable has a cf_role attribute" in dataset.no_features_reason
 
     def test_time_profile_id_is_dropped_before_enumerating(self, mock_erddap_server):
         """profile_id on time means one profile per record: only the
@@ -398,3 +513,39 @@ class TestGetProfileIds:
         profile_ids = Dataset(mock_erddap_server, DATASET_ID).get_profile_ids()
 
         assert len(profile_ids) == 1
+
+    def test_never_filled_ids_are_an_error(self, mock_erddap_server):
+        from io import StringIO
+
+        def _erddap_csv_to_df(url, skiprows=None, dataset=None):
+            if "/info/" in url:
+                return pd.read_csv(StringIO(ERDDAP_INFO_CSV)).fillna("")
+            return pd.DataFrame()
+
+        mock_erddap_server.erddap_csv_to_df.side_effect = _erddap_csv_to_df
+        from cde_harvester.sources.erddap.dataset import Dataset
+
+        with pytest.raises(EmptyVariableError, match="distinct\\(\\) of the cf_role"):
+            Dataset(mock_erddap_server, DATASET_ID).get_profile_ids()
+
+
+class TestGetCount:
+    def test_single_profile_count_is_extrapolated_from_30_days(self, mock_erddap_server):
+        from io import StringIO
+
+        def _erddap_csv_to_df(url, skiprows=None, dataset=None):
+            if "/info/" in url:
+                return pd.read_csv(StringIO(ERDDAP_INFO_CSV)).fillna("")
+            return pd.DataFrame({"time": [3000]})
+
+        mock_erddap_server.erddap_csv_to_df.side_effect = _erddap_csv_to_df
+        from cde_harvester.sources.erddap.dataset import Dataset
+        ds = Dataset(mock_erddap_server, DATASET_ID)
+        ds.profile_ids = pd.DataFrame({"station_id": ["A"]})
+
+        count = ds.get_count(
+            ["time"], ["station_id"],
+            pd.Timestamp("2020-01-01", tz="UTC"), pd.Timestamp("2020-07-19", tz="UTC"),
+        )
+
+        assert count.loc[0, "time"] == 20000

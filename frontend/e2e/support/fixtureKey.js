@@ -13,7 +13,7 @@ export function fixtureKey(rawUrl) {
 
   // By z/x/y only, or every filter combination would need its own tiles.
   const tile =
-    /^(tiles(?:\/cells|\/tracks)?|nonna\/\d+)\/(\d+)\/(\d+)\/(\d+)\.(mvt|png)$/.exec(
+    /^(tiles(?:\/cells|\/tracks)?|nonna(?:\/10)?)\/(\d+)\/(\d+)\/(\d+)\.(mvt|png)$/.exec(
       pathname,
     );
   if (tile) {
@@ -48,9 +48,14 @@ export function fixtureKey(rawUrl) {
 // the first-paint splash never lifts.
 export const EXTERNAL_HOSTS = new Set([
   "tiles.openfreemap.org",
-  "tiles.emodnet-bathymetry.eu",
   "server.arcgisonline.com",
 ]);
+
+// Basemap rasters the API proxies (web-api/routes/emodnet.js): neither recorded
+// nor replayed, but blanked like the third-party ones above.
+export function isProxiedBasemapTile(url) {
+  return /\/emodnet\/\d+\/\d+\/\d+\.webp$/.test(url.pathname);
+}
 
 export function externalKey(rawUrl) {
   const url = new URL(rawUrl);

@@ -82,7 +82,7 @@ const card = () => screen.queryByTestId("tip-card");
 // The tips this catalogue's tour pages through, once it has loaded.
 const tour = () => screen.getByTestId("tour-tips").textContent.split(",");
 const counter = (key, offset = 0) =>
-  `Tip ${tour().indexOf(key) + 1 + offset} of ${tour().length}`;
+  `Tip ${tour().indexOf(key) + 1 + offset} of ${TIPS.length}`;
 
 describe("contextual tips", () => {
   beforeEach(() => {
@@ -156,7 +156,7 @@ describe("contextual tips", () => {
     await user.click(screen.getByText("offer exclude"));
     expect(card()).toBeNull();
     await user.click(screen.getByText("offer match all"));
-    expect(card()).toHaveTextContent(/Match all/);
+    expect(card()).toHaveTextContent(/Set “Combine ticked options” to “Any”/);
   });
 
   it("offers the first unseen tip of a priority list", async () => {
@@ -164,7 +164,7 @@ describe("contextual tips", () => {
     window.localStorage.setItem("cde.seenTips", JSON.stringify(["exclude"]));
     const { user } = renderProbe();
     await user.click(screen.getByText("offer either"));
-    expect(card()).toHaveTextContent(/Match all/);
+    expect(card()).toHaveTextContent(/Set “Combine ticked options” to “Any”/);
   });
 
   it("stays quiet on a first visit, where the intro covers the basics", async () => {
@@ -187,7 +187,7 @@ describe("contextual tips", () => {
     renderProbe();
     fireEvent.click(screen.getByText("offer match all"));
     act(() => vi.advanceTimersByTime(60000));
-    expect(card()).toHaveTextContent(/Match all/);
+    expect(card()).toHaveTextContent(/Set “Combine ticked options” to “Any”/);
     vi.useRealTimers();
   });
 
@@ -198,7 +198,17 @@ describe("contextual tips", () => {
     await user.click(screen.getByText("offer match all"));
     expect(card()).toBeNull();
     await user.click(screen.getByText("close filters"));
-    expect(card()).toHaveTextContent(/Match all/);
+    expect(card()).toHaveTextContent(/Set “Combine ticked options” to “Any”/);
+  });
+
+  it("drops a window's tip once that window has been opened and closed", async () => {
+    returningVisitor();
+    const { user } = renderProbe();
+    await user.click(screen.getByText("offer exclude"));
+    expect(card()).toHaveTextContent(/leave things out/);
+    await user.click(screen.getByText("open filters"));
+    await user.click(screen.getByText("close filters"));
+    expect(card()).toBeNull();
   });
 
   it("“Don't show tips” turns them off for good", async () => {
@@ -221,7 +231,7 @@ describe("contextual tips", () => {
       await user.click(
         screen.getByRole("button", { name: "A tip is available" }),
       );
-      expect(card()).toHaveTextContent(/Match all/);
+      expect(card()).toHaveTextContent(/Set “Combine ticked options” to “Any”/);
     });
 
     it("opens a tour straight away", async () => {
@@ -272,13 +282,14 @@ describe("contextual tips", () => {
       expect(card()).toHaveTextContent(counter("timeCoverage", -1));
     });
 
-    it("starts from an offered tip", async () => {
+    it("starts from an offered tip, numbered only once touring", async () => {
       returningVisitor();
       const { user } = renderProbe();
       await user.click(screen.getByText("offer exclude"));
-      expect(card()).toHaveTextContent(counter("exclude"));
+      expect(card()).not.toHaveTextContent(/Tip \d+ of/);
       await user.click(screen.getByRole("button", { name: "Next tip" }));
-      expect(card()).toHaveTextContent(/Match all/);
+      expect(card()).toHaveTextContent(/Set “Combine ticked options” to “Any”/);
+      expect(card()).toHaveTextContent(counter("matchAll"));
       expect(card()).not.toHaveTextContent("Don't show tips");
     });
 
@@ -286,8 +297,11 @@ describe("contextual tips", () => {
       returningVisitor();
       const { user } = renderProbe();
       // The fixtures hold OBIS data and feature datasets, but nothing gridded.
-      await waitFor(() => expect(tour()).toContain("speciesName"));
-      expect(tour()).toContain("showData");
+      await waitFor(() =>
+        expect(tour()).toEqual(
+          expect.arrayContaining(["speciesName", "showData"]),
+        ),
+      );
       expect(tour()).not.toContain("griddapWms");
       await user.click(screen.getByText("start tour"));
       for (let i = 0; i < tour().length; i += 1) {
@@ -308,6 +322,26 @@ describe("contextual tips", () => {
       renderProbe();
       await waitFor(() => expect(tour()).toContain("showData"));
       expect(tour()).not.toContain("speciesName");
+    });
+
+    it("numbers each tip over all of them, so a skipped step can't shift the count", async () => {
+      returningVisitor();
+      const fixtures = window.fetch;
+      vi.stubGlobal("fetch", (input, ...rest) =>
+        String(input.url ?? input).endsWith("/obisNodes")
+          ? Promise.resolve(Response.json([]))
+          : fixtures(input, ...rest),
+      );
+      const { user } = renderProbe();
+      await waitFor(() => expect(tour()).not.toContain("speciesName"));
+      await user.click(screen.getByText("start tour"));
+      expect(card()).toHaveTextContent(
+        `Tip ${TIPS.indexOf("timeCoverage") + 1} of ${TIPS.length}`,
+      );
+      await user.click(screen.getByRole("button", { name: "Next tip" }));
+      expect(card()).toHaveTextContent(
+        `Tip ${TIPS.indexOf("exclude") + 1} of ${TIPS.length}`,
+      );
     });
 
     it("holds back offered tips while it runs", async () => {
@@ -383,15 +417,29 @@ describe("contextual tips", () => {
         /leave things out/,
       );
       expect(screen.getAllByTestId("tip-card")).toHaveLength(1);
-      const [first, second] = await within(modal()).findAllByRole("button", {
-        name: /^Exclude: /,
-      });
+      // Category rows come first with their own Exclude; the tip is on the
+      // first option's.
+      const [first, second] = (
+        await within(modal()).findAllByTestId("filter-option")
+      ).map((option) =>
+        within(option.parentElement).getByRole("button", {
+          name: /^Exclude: /,
+        }),
+      );
       expect(first).toHaveAttribute("data-tip-highlight");
+      const [categoryRow] = within(modal()).getAllByTestId(
+        "filter-option-group",
+      );
+      expect(
+        within(categoryRow.parentElement).getByRole("button", {
+          name: /^Exclude: /,
+        }),
+      ).not.toHaveAttribute("data-tip-highlight");
       expect(second).not.toHaveAttribute("data-tip-highlight");
 
       await user.click(screen.getByRole("button", { name: "Next tip" }));
       expect(within(modal()).getByTestId("tip-card")).toHaveTextContent(
-        /Match all/,
+        /Set “Combine ticked options” to “Any”/,
       );
       expect(
         within(modal())
@@ -400,7 +448,7 @@ describe("contextual tips", () => {
       ).not.toBeNull();
     });
 
-    it("hangs the tip by its control inside the window", async () => {
+    it("keeps the tip in its place in the window, pointing at the control", async () => {
       returningVisitor();
       const rect = vi
         .spyOn(Element.prototype, "getBoundingClientRect")
@@ -420,9 +468,10 @@ describe("contextual tips", () => {
         providers: "app",
       });
       await user.click(screen.getByText("tour from exclude"));
+      await screen.findByTestId("tip-pointer");
       const tip = within(modal()).getByTestId("tip-card");
-      await vi.waitFor(() => expect(tip).toHaveClass("tipCardAnchored"));
-      expect(tip).toHaveClass("tipCardAbove");
+      expect(tip).not.toHaveClass("tipCardAnchored");
+      expect(tip).not.toHaveAttribute("style");
       rect.mockRestore();
     });
 

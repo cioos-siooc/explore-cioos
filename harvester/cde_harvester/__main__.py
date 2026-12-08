@@ -10,7 +10,6 @@ import numpy as np
 import pandas as pd
 from dotenv import load_dotenv
 from prefect import flow, get_run_logger, task
-from sentry_sdk.crons import monitor
 
 from cde_harvester.core.config import load_config, resolve_obis_config
 from cde_harvester.core.day_sets import ranges_to_csv_cell
@@ -24,6 +23,7 @@ from cde_harvester.core.record_metadata import merge
 from cde_harvester.core.schemas import HarvestAttemptSchema
 from cde_harvester.sources import resolve_source
 from cde_harvester.sources.ckan.create_ckan_erddap_link import (
+    ckan_ids_by_dataset,
     erddap_join_key,
     get_ckan_records,
     unescape_ascii,
@@ -196,8 +196,8 @@ def merge_and_write_csvs(folder, erddap_datasets, erddap_profiles, erddap_skippe
             )
         if ckan_links.empty:
             ckan_links = pd.DataFrame(columns=["erddap_url", "dataset_id", "ckan_id",
-                                               "ckan_organizations", "ckan_title", "title_fr",
-                                               "ckan_metadata"])
+                                               "ckan_organizations", "ckan_owner", "ckan_sources",
+                                               "ckan_title", "title_fr", "ckan_metadata"])
         ckan_by_key = ckan_links.assign(
             _erddap_key=ckan_links["erddap_url"].map(erddap_join_key)
         ).drop(columns="erddap_url")
@@ -232,7 +232,7 @@ def merge_and_write_csvs(folder, erddap_datasets, erddap_profiles, erddap_skippe
 
         erddap_datasets["title"] = erddap_datasets["title"].apply(lambda x: unescape_ascii(x))
 
-        erddap_datasets["ckan_title"].fillna(erddap_datasets["title"], inplace=True)
+        erddap_datasets["ckan_title"] = erddap_datasets["ckan_title"].fillna(erddap_datasets["title"])
 
         erddap_datasets["organizations"] = erddap_datasets.apply(
             lambda x: x["ckan_organizations"] or unescape_ascii_list(x["organizations"]),
@@ -356,7 +356,6 @@ def merge_and_write_csvs(folder, erddap_datasets, erddap_profiles, erddap_skippe
     return written_files
 
 
-@monitor(monitor_slug="main-harvester")
 def main(erddap_urls, cache_requests, folder, dataset_ids,
          obis_dataset_ids=None, obis_folder=None, obis_geo_filter=None,
          obis_discovery=None, source=None, triggered_by=None, skip_unchanged=False):
@@ -407,6 +406,12 @@ def main(erddap_urls, cache_requests, folder, dataset_ids,
             obis_dataset_ids = None
             obis_discovery = None
 
+        # Before the ERDDAP harvests: skip_unchanged needs the current links.
+        df_ckan = pd.DataFrame()
+        if erddap_urls_list:
+            logger.info("Gathering CKAN data")
+            df_ckan = get_ckan_records.submit(limit_dataset_ids, cache=cache_requests).result()
+
         for erddap_url in erddap_urls_list:
             logger.info("Submitting harvest task for %s", erddap_url)
             future = harvest_erddap.submit(
@@ -415,6 +420,7 @@ def main(erddap_urls, cache_requests, folder, dataset_ids,
                 cache_requests,
                 run_id=run_id,
                 skip_unchanged=skip_unchanged,
+                ckan_ids=ckan_ids_by_dataset(df_ckan, erddap_url),
             )
             erddap_futures.append(future)
 
@@ -497,7 +503,15 @@ def main(erddap_urls, cache_requests, folder, dataset_ids,
         os.makedirs(folder)
 
     # Unchanged datasets (erddap_verified) still need verified_at bumped.
-    if erddap_datasets.empty and obis_datasets.empty and erddap_verified.empty:
+    # A single source exposing only empty datasets is an upstream state (each
+    # dataset's attempt says why); its incremental load records the attempts
+    # and keeps what was loaded before.
+    nothing_harvested = (
+        erddap_datasets.empty and obis_datasets.empty and erddap_verified.empty
+    )
+    if nothing_harvested and triggered_source:
+        logger.warning("No datasets harvested from %s", triggered_source)
+    elif nothing_harvested:
         logger.info("No datasets harvested from any source")
         _write_run_audit_csvs(
             folder=folder,
@@ -524,7 +538,6 @@ def main(erddap_urls, cache_requests, folder, dataset_ids,
             len(erddap_verified),
         )
 
-    df_ckan = pd.DataFrame()
     if not erddap_datasets.empty:
         standard_names_harvested = (
             variables.query("not standard_name.isnull()")["standard_name"].unique().tolist()
@@ -550,15 +563,6 @@ def main(erddap_urls, cache_requests, folder, dataset_ids,
                 standard_names_not_harvested_that_are_real,
             )
 
-        logger.info("Gathering CKAN data")
-        # .submit() + wait_for so the Prefect flow graph draws the real order;
-        # the futures are already resolved.
-        df_ckan = get_ckan_records.submit(
-            erddap_datasets["dataset_id"].to_list(), cache=cache_requests,
-            wait_for=erddap_futures,
-        )
-
-    # df_ckan may be a future; Prefect resolves it on submit.
     merge_and_write_csvs.submit(
         folder=folder,
         erddap_datasets=erddap_datasets,

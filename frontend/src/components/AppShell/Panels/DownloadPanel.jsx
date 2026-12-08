@@ -5,6 +5,7 @@ import isEmpty from "lodash-es/isEmpty";
 
 import DownloadDetails from "../../Controls/DownloadDetails/DownloadDetails.jsx";
 import Switch from "../../ui/Switch.jsx";
+import { downloadRetentionDays } from "../../config.js";
 import { useFilters } from "../../../state/filters/FilterProvider.jsx";
 import { useSelection } from "../../../state/selection/SelectionProvider.jsx";
 import { useDownload } from "../../../state/download/DownloadProvider.jsx";
@@ -12,11 +13,10 @@ import { useUI } from "../../../state/ui/UIProvider.jsx";
 import "./styles.css";
 
 /*
- * Prepared (CDE packages and mails a link, with a per-dataset size ceiling)
- * and Direct (the publisher's URL, no ceiling) are aspects of each dataset
- * card rather than two tabs, so a dataset the packager refuses shows how to
- * fetch it anyway. This panel only owns the email/submit column; the rest is
- * DownloadDetails.
+ * The package (CDE builds and mails it, with a size ceiling) and the download
+ * script (the same package built on the user's computer, no ceiling) share
+ * one selection and format. This panel only owns the email option; the rest
+ * is DownloadDetails.
  */
 export default function DownloadPanel() {
   const { t } = useTranslation();
@@ -79,9 +79,9 @@ export default function DownloadPanel() {
         setSubmissionState={setSubmissionState}
       >
         {/* Passed as children because the submission state lives in this
-            panel's providers; the class places it in the footer's grid. */}
-        <div className="downloadFooterSection downloadSubmit">
-          <label className="downloadFooterTitle" htmlFor="downloadEmailInput">
+            panel's providers. */}
+        <div className="downloadSubmit">
+          <label className="downloadOptionTitle" htmlFor="downloadEmailInput">
             {t("downloadEmailLabelText")}
           </label>
           <div className="downloadSubmitRow">
@@ -109,13 +109,11 @@ export default function DownloadPanel() {
               }
               onClick={() => handleSubmission()}
             >
-              {(!isEmpty(pointsToDownload) &&
-                submissionFeedback &&
-                submissionState !== "submitted" &&
-                t("submitRequestButtonResubmitText")) ||
-                (isEmpty(pointsToDownload) &&
-                  t("submitRequestButtonSelectDataText")) ||
-                t("submitRequestButtonSubmitText")}
+              {!isEmpty(pointsToDownload) &&
+              submissionFeedback &&
+              submissionState !== "submitted"
+                ? t("submitRequestButtonResubmitText")
+                : t("submitRequestButtonSubmitText")}
             </button>
           </div>
           <Switch
@@ -125,6 +123,7 @@ export default function DownloadPanel() {
             onChange={() => setRememberEmail(!rememberEmail)}
           />
           <p className="downloadEmailNotice">
+            {t("downloadLinkLifetime", { count: downloadRetentionDays })}{" "}
             {t("downloadEmailNotice")}{" "}
             <button
               type="button"

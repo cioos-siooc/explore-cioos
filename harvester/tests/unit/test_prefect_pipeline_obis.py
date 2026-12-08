@@ -2,11 +2,18 @@
 harvester_main, and OBIS must stay scheduled when discovery leaves
 obis_dataset_ids empty at config time."""
 
+import logging
+from contextlib import contextmanager
 
 import pytest
 import yaml
 from cde_harvester import prefect_pipeline
-from cde_harvester.prefect_pipeline import PrefectCDEPipeline, _configured_sources
+from cde_harvester.prefect_pipeline import (
+    PrefectCDEPipeline,
+    _configured_sources,
+    _plan_lanes,
+    deployment_slug,
+)
 
 NODE_A = "7dfb2d90-9317-434d-8d4e-64adf324579a"
 NODE_B = "68f83ea7-69a7-44fd-be77-3c3afd6f3cf8"
@@ -188,23 +195,139 @@ class TestFanOut:
         triggered = []
 
         class FakeFuture:
-            def __init__(self, source):
-                self.source = source
+            def __init__(self, sources):
+                self.sources = sources
 
             def result(self):
-                return {"source": self.source, "deployment": "d", "state": "COMPLETED",
-                        "completed": True, "flow_run_id": "x"}
+                return [{"source": s, "deployment": "d", "state": "COMPLETED",
+                         "completed": True, "flow_run_id": "x"} for s in self.sources]
 
-        def fake_submit(src, triggered_by):
-            triggered.append(src)
-            return FakeFuture(src)
+        def fake_submit(lane, triggered_by, force):
+            triggered.extend((src, force) for src in lane)
+            return FakeFuture(lane)
+
+        monkeypatch.setattr(prefect_pipeline, "_recent_durations", dict)
+        monkeypatch.setattr(prefect_pipeline._run_lane, "submit", fake_submit, raising=False)
+        prefect_pipeline.cde_harvest_all_run.fn(config_file(DISCOVERY_CONFIG))
+        assert triggered == [("https://data.cioospacific.ca/erddap", False), ("obis", False)]
+        triggered.clear()
+        prefect_pipeline.cde_harvest_all_run.fn(config_file(DISCOVERY_CONFIG), force=True)
+        assert [f for _, f in triggered] == [True, True]
+
+    @pytest.mark.parametrize("sources, expected", [
+        (None, ["https://data.cioospacific.ca/erddap", "obis"]),
+        (["obis"], ["obis"]),
+        (["https://data.cioospacific.ca/erddap/", "https://gone.example/erddap"],
+         ["https://data.cioospacific.ca/erddap"]),
+    ])
+    def test_sources_narrow_the_fanout(self, config_file, monkeypatch, sources, expected):
+        lanes = []
+        monkeypatch.setattr(prefect_pipeline, "_recent_durations", dict)
+        monkeypatch.setattr(prefect_pipeline, "_plan_lanes", lambda s, d, slots: [s])
+
+        class FakeFuture:
+            def result(self):
+                return []
 
         monkeypatch.setattr(
-            prefect_pipeline._trigger_source_harvest, "submit", fake_submit, raising=False
+            prefect_pipeline._run_lane, "submit",
+            lambda lane, triggered_by, force: lanes.append(lane) or FakeFuture(), raising=False,
         )
-        prefect_pipeline.cde_harvest_all_run.fn(config_file(DISCOVERY_CONFIG))
-        assert triggered == ["https://data.cioospacific.ca/erddap", "obis"]
+        prefect_pipeline.cde_harvest_all_run.fn(config_file(DISCOVERY_CONFIG), sources=sources)
+        assert lanes == [expected]
+
+    @pytest.mark.parametrize("force, expected", [(False, {}), (True, {"force": True})])
+    def test_force_is_passed_to_the_child_run(self, monkeypatch, force, expected):
+        params = {}
+
+        def fake_run_deployment(name, parameters, timeout):
+            params.update(parameters)
+            raise RuntimeError("stop before polling")
+
+        monkeypatch.setattr(prefect_pipeline, "run_deployment", fake_run_deployment)
+        monkeypatch.setattr(prefect_pipeline, "get_run_logger", logging.getLogger)
+        prefect_pipeline._trigger_source_harvest.fn("obis", force=force)
+        assert params == {"source": "obis", **expected}
 
     def test_no_sources_raises(self, config_file):
         with pytest.raises(ValueError, match="No sources configured"):
             prefect_pipeline.cde_harvest_all_run.fn(config_file({"erddap_urls": []}))
+
+
+FAST, MID, SLOW, NEW = (f"https://{h}.example/erddap" for h in ("fast", "mid", "slow", "new"))
+DURATIONS = {deployment_slug(FAST): 60, deployment_slug(MID): 600, deployment_slug(SLOW): 6000}
+
+
+class TestPlanLanes:
+    def test_slowest_gets_a_side_lane_rest_fastest_first(self):
+        lanes = _plan_lanes([SLOW, NEW, MID, FAST], DURATIONS, slots=2)
+        assert lanes == [[SLOW], [FAST, MID, NEW]]
+
+    def test_one_slot_is_one_lane_fastest_first(self):
+        assert _plan_lanes([SLOW, NEW, MID, FAST], DURATIONS, slots=1) == [[FAST, MID, SLOW, NEW]]
+
+    def test_no_history_keeps_config_order(self):
+        assert _plan_lanes([SLOW, FAST], {}, slots=2) == [[SLOW, FAST]]
+
+    def test_single_source_is_one_lane(self):
+        assert _plan_lanes([SLOW], DURATIONS, slots=2) == [[SLOW]]
+
+    def test_history_matches_respelled_url(self):
+        assert _plan_lanes([FAST + "/", SLOW], DURATIONS, slots=1) == [[FAST + "/", SLOW]]
+
+    def test_unreadable_history_is_empty(self, monkeypatch):
+        def no_db(**kwargs):
+            raise ValueError("DB_NAME not set")
+
+        monkeypatch.setattr(prefect_pipeline.core_db, "create_db_engine", no_db)
+        assert prefect_pipeline._recent_durations() == {}
+
+
+def test_harvest_all_cannot_overlap(config_file, monkeypatch):
+    """A waiting orchestrator holds a worker slot: overlapping ones starve their own children."""
+    deployed = {}
+
+    class FakeSource:
+        def deploy(self, name, **kwargs):
+            deployed[name] = kwargs
+
+    monkeypatch.setattr(prefect_pipeline.flow, "from_source", lambda **kw: FakeSource())
+    monkeypatch.setattr(PrefectCDEPipeline, "create_process_work_pool", lambda self, name: None)
+    p = PrefectCDEPipeline()
+    p.init_config(config_file(DISCOVERY_CONFIG))
+    p.create_deployment()
+
+    limit = deployed["cde-harvest-all"]["concurrency_limit"]
+    assert (limit.limit, limit.collision_strategy) == (1, "CANCEL_NEW")
+    assert all("concurrency_limit" not in kw for n, kw in deployed.items() if n != "cde-harvest-all")
+
+
+class TestHarvestMonitor:
+    def test_no_schedule_sends_no_check_ins(self, config_file, monkeypatch):
+        monkeypatch.delenv("HARVESTER_CRON", raising=False)
+        monkeypatch.setattr(
+            prefect_pipeline, "monitor", lambda **kw: pytest.fail("monitor without a schedule")
+        )
+        with pytest.raises(ValueError, match="No sources configured"):
+            prefect_pipeline.cde_harvest_all_run.fn(config_file({"erddap_urls": []}))
+
+    def test_scheduled_run_checks_in_against_its_cron(self, config_file, monkeypatch):
+        monitored = []
+
+        @contextmanager
+        def fake_monitor(monitor_slug, monitor_config):
+            monitored.append((monitor_slug, monitor_config["schedule"]))
+            try:
+                yield
+            except ValueError:
+                monitored.append("error")
+                raise
+
+        monkeypatch.setenv("HARVESTER_CRON", " 0 0 * * 3,6 ")
+        monkeypatch.setattr(prefect_pipeline, "monitor", fake_monitor)
+        with pytest.raises(ValueError):
+            prefect_pipeline.cde_harvest_all_run.fn(config_file({"erddap_urls": []}))
+        assert monitored == [
+            ("cde-harvest-all", {"type": "crontab", "value": "0 0 * * 3,6"}),
+            "error",
+        ]

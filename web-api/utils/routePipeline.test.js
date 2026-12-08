@@ -3,7 +3,6 @@ const assert = require("node:assert");
 const express = require("express");
 const http = require("node:http");
 
-require("express-async-errors");
 const {
   pipeline,
   errorHandler,
@@ -15,7 +14,7 @@ const {
 // stage's position is asserted structurally at the bottom.
 function serve(stages, handler = (req, res) => res.json({ ok: true })) {
   const app = express();
-  app.get("/probe/:z?/:x?/:y?", ...stages, handler);
+  app.get("/probe{/:z}{/:x}{/:y}", ...stages, handler);
   app.use((err, req, res, _next) => {
     res
       .status(err.statusCode || err.status || 500)
@@ -69,6 +68,8 @@ test("the shared filter params are accepted when valid", async () => {
     "organizationsMatch=all",
     "scientificNamesMatch=any",
     "excludeScientificNames=Gadus morhua",
+    'search=température "sea ice" -model',
+    "searchIn=all",
   ].join("&");
   assert.strictEqual(
     await statusOf(pipeline({ cacheFor: null }), `/probe?${query}`),
@@ -96,6 +97,8 @@ test("params that used to reach the query unvalidated are now rejected", async (
     "organizationsMatch=most",
     "scientificNamesMatch=1",
     "excludeScientificNames=Gadus;morhua",
+    "searchIn=summary",
+    `search=${"x".repeat(201)}`,
   ]) {
     assert.strictEqual(
       await statusOf(stages, `/probe?${query}`),

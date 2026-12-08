@@ -84,6 +84,11 @@ function memoizeAphiaFetch(fetcher) {
 
 const fetchAphiaIdsCached = memoizeAphiaFetch(fetchAphiaIdsFromDb);
 
+// searchIn → the dataset_search_tsv() weights it reads
+// (database/3_dataset_search.sql); "titles" is the default.
+const SEARCH_WEIGHTS = { titles: "{a}", all: "{a,b,c,d}" };
+const SEARCH_SCOPES = Object.keys(SEARCH_WEIGHTS);
+
 class InvalidPolygonError extends Error {
   constructor() {
     super(
@@ -126,6 +131,8 @@ async function createDBFilter(
     eovsMatch,
     organizationsMatch,
     scientificNamesMatch,
+    search,
+    searchIn,
 
     // comma-separated lists
     eovs,
@@ -136,10 +143,12 @@ async function createDBFilter(
     scientificNames,
     obisNodes,
     erddapServers,
+    obisCatalogues,
     excludePlatforms,
     excludeOrganizations,
     excludeObisNodes,
     excludeErddapServers,
+    excludeObisCatalogues,
     excludeEovs,
     excludeScientificNames,
   } = request;
@@ -237,6 +246,17 @@ async function createDBFilter(
     filters.push("(d.pk_url IS NULL OR d.pk_url <> ALL (:excludeDatasetPKs))");
   }
 
+  // The bare @@ lets the GIN index prune before ts_filter narrows the scope.
+  if (search?.trim()) {
+    parameters.search = search;
+    parameters.searchWeights =
+      SEARCH_WEIGHTS[searchIn] ?? SEARCH_WEIGHTS.titles;
+    filters.push(
+      "(d.search_tsv @@ dataset_search_query(:search) AND " +
+        'ts_filter(d.search_tsv, (:searchWeights)::"char"[]) @@ dataset_search_query(:search))',
+    );
+  }
+
   if (pointPKs) {
     parameters.pointPKs = pointPKs.split(",");
     filters.push("point_pk = ANY (:pointPKs)");
@@ -264,23 +284,30 @@ async function createDBFilter(
     );
   }
 
-  // Combined "Data Source" filter: ERDDAP datasets have NULL obis_nodes and
-  // OBIS datasets carry the sentinel https://obis.org as erddap_url, so with
-  // both params a dataset matches either.
+  // Combined "Data Portal" filter, an OR of its parts: ERDDAP datasets have
+  // NULL obis_nodes and OBIS datasets carry the sentinel https://obis.org as
+  // erddap_url. `obisCatalogues` are OBIS records by catalogue source: a
+  // portal (CKAN owner) or an institute in it. Rows harvested before
+  // ckan_sources existed count as their owner's.
+  const sourceConds = [];
   if (obisNodes) {
     parameters.obisNodesArr = obisNodes.split(",");
+    sourceConds.push("d.obis_nodes && :obisNodesArr");
   }
   if (erddapServers) {
     parameters.erddapServersArray = erddapServers.split(",");
+    sourceConds.push("d.erddap_url = ANY(:erddapServersArray)");
   }
-  if (obisNodes && erddapServers) {
-    filters.push(
-      "(d.obis_nodes && :obisNodesArr OR d.erddap_url = ANY(:erddapServersArray))",
+  if (obisCatalogues) {
+    parameters.obisCataloguesArr = obisCatalogues.split(",");
+    sourceConds.push(
+      "(d.source_type = 'obis' AND coalesce(d.ckan_sources, ARRAY[d.ckan_owner]) && :obisCataloguesArr)",
     );
-  } else if (obisNodes) {
-    filters.push("d.obis_nodes && :obisNodesArr");
-  } else if (erddapServers) {
-    filters.push("d.erddap_url = ANY(:erddapServersArray)");
+  }
+  if (sourceConds.length === 1) {
+    filters.push(sourceConds[0]);
+  } else if (sourceConds.length > 1) {
+    filters.push(`(${sourceConds.join(" OR ")})`);
   }
 
   // Source excludes take no part in the OBIS-only gate (utils/selection.js).
@@ -293,6 +320,12 @@ async function createDBFilter(
   if (excludeObisNodes) {
     parameters.excludeObisNodesArr = excludeObisNodes.split(",");
     filters.push("NOT coalesce(d.obis_nodes && :excludeObisNodesArr, false)");
+  }
+  if (excludeObisCatalogues) {
+    parameters.excludeObisCataloguesArr = excludeObisCatalogues.split(",");
+    filters.push(
+      "NOT coalesce(d.source_type = 'obis' AND coalesce(d.ckan_sources, ARRAY[d.ckan_owner]) && :excludeObisCataloguesArr, false)",
+    );
   }
 
   if (polygon) {
@@ -382,6 +415,7 @@ module.exports = createDBFilter;
 module.exports.ScientificNameSelectionTooBroadError =
   ScientificNameSelectionTooBroadError;
 module.exports.InvalidPolygonError = InvalidPolygonError;
+module.exports.SEARCH_SCOPES = SEARCH_SCOPES;
 module.exports.MAX_EXPANDED_APHIA_IDS = MAX_EXPANDED_APHIA_IDS;
 module.exports.memoizeAphiaFetch = memoizeAphiaFetch;
 module.exports.APHIA_CACHE_TTL_MS = APHIA_CACHE_TTL_MS;

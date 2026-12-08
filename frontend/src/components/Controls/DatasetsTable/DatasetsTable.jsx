@@ -11,8 +11,12 @@ import {
   CheckSquare,
   ChevronRight,
   Filter,
+  Grid3x3Gap,
   SlashCircle,
   Square,
+  ViewList,
+  ViewStacked,
+  X,
   XCircle,
 } from "react-bootstrap-icons";
 import { useTranslation } from "react-i18next";
@@ -24,8 +28,9 @@ import { useTips } from "../../../state/tips/TipsProvider.jsx";
 import { useUI } from "../../../state/ui/UIProvider.jsx";
 import useActiveFilters from "../../../state/useActiveFilters.js";
 import useGroupFilter from "../../../state/useGroupFilter.js";
-import { cdmDataTypeLabel } from "../../../state/dataLayers.js";
+import useListSort from "../../../state/useListSort.js";
 import {
+  GRID_KEY,
   GROUP_NONE,
   groupKeysFor,
   groupLabel,
@@ -35,33 +40,57 @@ import {
   parentGroupKeys,
   sortGroupKeys,
 } from "../../../state/datasetGroups.js";
+import {
+  DEFAULT_SORT,
+  GROUP_SIZE,
+  pinnedPksOf,
+  sortDatasets,
+} from "../../../state/datasetSort.js";
 import { useChanged } from "../../../utilities.jsx";
 import DatasetCard from "./DatasetCard.jsx";
+import GridGroupHeader from "./GridGroupHeader.jsx";
 import Pager, { PAGE_SIZES } from "../../ui/Pager.jsx";
 import SelectPill from "../../ui/SelectPill.jsx";
 import SortSelect from "../../ui/SortSelect.jsx";
 import "./styles.css";
+import "../../Map/ClearMapSelection/styles.css";
+import { ToggleButton } from "../../ui/Button.jsx";
 
-// Offered only while the list is grouped, and its default then.
-const GROUP_SIZE = "groupSize";
-const DEFAULT_SORT = { field: "title", dir: "asc" };
-const GROUP_SIZE_SORT = { field: GROUP_SIZE, dir: "desc" };
+// The list is one Tab stop (roving tabindex): ↑/↓ move between its entries,
+// Tab walks the current entry's own controls, then leaves the list.
+const ENTRY = ".datasetCard, .datasetsCardGroupHeader";
+const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex]";
 
-// Stable empty set, so an unpinned list doesn't create a new Set every render
-// and thrash memo deps.
-const EMPTY_SET = new Set();
+// Where ↑/↓ land: the title opens the dataset, so it wins over the checkbox.
+const entryStop = (entry) =>
+  entry.querySelector("button.datasetCardTitle") ??
+  [...entry.querySelectorAll(FOCUSABLE)].find((el) => !el.disabled);
+
+const listEntries = (list) =>
+  [...list.querySelectorAll(ENTRY)].filter((entry) => entryStop(entry));
+
+// A list starts on its first dataset, past any group headers above it.
+const firstEntry = (entries) =>
+  entries.find((entry) => entry.matches(".datasetCard")) ?? entries[0] ?? null;
+
+// Focus moved here for the reader shows its ring even after a mouse click.
+const focusEntry = (entry) =>
+  entryStop(entry).focus({ preventScroll: true, focusVisible: true });
 
 export default function DatasetsTable({
   handleSelectAllDatasets,
   handleSelectDataset,
   datasets,
   selectAll,
+  selectAllMixed,
+  selectAllDisabled,
   setInspectDataset,
   setHoveredDataset = () => {},
   isDownloadModal,
   downloadSizeEstimates,
   estimatesLoading,
-  downloadLinksByPk,
+  downloadLinkByPk,
+  // The format OBIS rows fall back to when the chosen one has no OBIS version.
   // Kept mounted under an open dataset page, so coming back finds the same
   // page and scroll position (see DatasetsPanel).
   hidden = false,
@@ -78,33 +107,116 @@ export default function DatasetsTable({
     handleSelectDataset: removeFromSelection,
     pointsError,
   } = useSelection();
-  const { openFilters, showFiltersModal } = useUI();
+  const [listSort, setListSort] = useListSort();
+  const {
+    openFilters,
+    showFiltersModal,
+    compactList,
+    setListDensity,
+    listFocusPending,
+    setListFocusPending,
+  } = useUI();
   const activeFilterCount = useActiveFilters().length;
   // The "what's here" card's datasets sort to the top, tying the card to the
   // list; the download modal ignores them.
-  const { featureQuery } = useMapState();
-  const pinnedPks = useMemo(() => {
-    if (isDownloadModal || !featureQuery?.datasetPks?.length) return EMPTY_SET;
-    return new Set(featureQuery.datasetPks.map(Number));
-  }, [featureQuery, isDownloadModal]);
+  const { featureQuery, setFeatureQuery, griddapCoverageVisible } =
+    useMapState();
+  const pinnedPks = useMemo(
+    () => pinnedPksOf(isDownloadModal ? null : featureQuery),
+    [featureQuery, isDownloadModal],
+  );
   const { tipHighlight } = useTips();
 
   const groupBy = isDownloadModal ? GROUP_NONE : selectedGroupBy;
+  const compact = !isDownloadModal && compactList;
   const [pageSize, setPageSize] = useState(PAGE_SIZES[0]);
   const [page, setPage] = useState(1);
   const listRef = useRef(null);
   // A display:none list loses its scroll offset, so it is remembered here and
   // put back when the list shows again.
   const scrollTopRef = useRef(0);
+  // The entry whose controls are in the Tab order (see syncTabStops).
+  const activeEntryRef = useRef(null);
   const scrollListToTop = () => {
     scrollTopRef.current = 0;
     if (listRef.current) listRef.current.scrollTop = 0;
+    activeEntryRef.current = null;
   };
+  const wasHiddenRef = useRef(hidden);
   useLayoutEffect(() => {
     if (!hidden && listRef.current) {
       listRef.current.scrollTop = scrollTopRef.current;
     }
   }, [hidden]);
+
+  // Tab stops are set on the DOM: the entries' controls come from several
+  // components, and an entry that unmounts hands the stop to the first card.
+  const syncTabStops = useCallback(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const entries = listEntries(list);
+    if (!entries.includes(activeEntryRef.current)) {
+      activeEntryRef.current = firstEntry(entries);
+    }
+    for (const entry of entries) {
+      const active = entry === activeEntryRef.current;
+      for (const el of entry.querySelectorAll(FOCUSABLE)) {
+        const parked = "rovingTabindex" in el.dataset;
+        if (active && parked) {
+          const own = el.dataset.rovingTabindex;
+          if (own) el.setAttribute("tabindex", own);
+          else el.removeAttribute("tabindex");
+          delete el.dataset.rovingTabindex;
+        } else if (!active && !parked) {
+          el.dataset.rovingTabindex = el.getAttribute("tabindex") ?? "";
+          el.setAttribute("tabindex", "-1");
+        }
+      }
+    }
+  }, []);
+  useLayoutEffect(syncTabStops);
+  // Back from a dataset page, whose unmount dropped focus on the body, the
+  // card it was opened from takes focus again.
+  useEffect(() => {
+    const shown = wasHiddenRef.current && !hidden;
+    wasHiddenRef.current = hidden;
+    if (!shown || document.activeElement !== document.body) return;
+    const entries = listEntries(listRef.current);
+    if (entries.includes(activeEntryRef.current)) {
+      focusEntry(activeEntryRef.current);
+    }
+  }, [hidden]);
+  const activateEntryOf = (target) => {
+    const entry = target.closest(ENTRY);
+    if (entry && entry !== activeEntryRef.current) {
+      activeEntryRef.current = entry;
+      syncTabStops();
+    }
+  };
+  const handleListKeyDown = (event) => {
+    if (
+      !["ArrowDown", "ArrowUp"].includes(event.key) ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    ) {
+      return;
+    }
+    const entries = listEntries(listRef.current);
+    if (entries.length === 0) return;
+    const current = event.target.closest(ENTRY);
+    const index = entries.indexOf(current);
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    const next =
+      index === -1
+        ? entries.includes(activeEntryRef.current)
+          ? activeEntryRef.current
+          : firstEntry(entries)
+        : entries[Math.min(Math.max(index + step, 0), entries.length - 1)];
+    event.preventDefault();
+    entryStop(next).focus();
+  };
 
   const grouped = isGroupDimension(groupBy);
   const sortFields = useMemo(() => {
@@ -152,10 +264,12 @@ export default function DatasetsTable({
     return base;
   }, [isDownloadModal, grouped, t]);
 
-  const [sort, setSort] = useState(grouped ? GROUP_SIZE_SORT : DEFAULT_SORT);
+  // The sidebar's sort is shared with the "what's here" card; the download
+  // modal's batch and fields are its own.
+  const [modalSort, setModalSort] = useState(DEFAULT_SORT);
+  const sort = isDownloadModal ? modalSort : listSort;
+  const setSort = isDownloadModal ? setModalSort : setListSort;
   const [toggledGroups, setToggledGroups] = useState(() => new Set());
-  if (useChanged(grouped)) setSort(grouped ? GROUP_SIZE_SORT : DEFAULT_SORT);
-  const rowSort = sort.field === GROUP_SIZE ? DEFAULT_SORT : sort;
 
   const groupByOptions = useMemo(() => groupOptions(t), [t]);
   const {
@@ -165,53 +279,16 @@ export default function DatasetsTable({
   } = useGroupFilter(groupBy);
   const ownFilterId = ownFilterKeys.join("\n");
 
-  const sortValue = useCallback(
-    (row, field) => {
-      const isGrid = row.cdm_data_type === "Grid";
-      switch (field) {
-        case "title":
-          return (row.title || "").toLowerCase();
-        case "type":
-          return (
-            isGrid
-              ? t("griddapTypeLabel")
-              : cdmDataTypeLabel(row.cdm_data_type, t) || ""
-          ).toLowerCase();
-        case "platform":
-          return (
-            isGrid ? t("griddapTypeLabel") : row.platform || ""
-          ).toLowerCase();
-        case "locations":
-          return isGrid ? -1 : Number(row.profiles_count) || 0;
-        case "days":
-          return Number(row.days) || 0;
-        case "size":
-          return Number(row?.sizeEstimate?.filteredSize) || 0;
-        case "downloadable":
-          return row.internalDownload ? 1 : 0;
-        default:
-          return 0;
-      }
-    },
-    [t],
-  );
-
   // Filtering happens upstream (SelectionProvider's filteredDatasets).
-  const visibleRows = useMemo(() => {
-    const field = sortFields.find((f) => f.id === rowSort.field);
-    const factor = rowSort.dir === "asc" ? 1 : -1;
-    const sorted = [...(datasets || [])].sort((a, b) => {
-      // Map-click datasets come first; each block keeps the chosen sort.
-      const pa = pinnedPks.has(Number(a.pk)) ? 0 : 1;
-      const pb = pinnedPks.has(Number(b.pk)) ? 0 : 1;
-      if (pa !== pb) return pa - pb;
-      const va = sortValue(a, rowSort.field);
-      const vb = sortValue(b, rowSort.field);
-      if (field?.type === "number") return (va - vb) * factor;
-      return String(va).localeCompare(String(vb), i18n.language) * factor;
-    });
-    return sorted;
-  }, [datasets, rowSort, i18n.language, pinnedPks, sortFields, sortValue]);
+  const visibleRows = useMemo(
+    () =>
+      sortDatasets(datasets, sort, {
+        pinnedPks,
+        t,
+        language: i18n.language,
+      }),
+    [datasets, sort, pinnedPks, t, i18n.language],
+  );
 
   const byGroup = useMemo(() => {
     const groups = new Map();
@@ -231,11 +308,17 @@ export default function DatasetsTable({
   const fitsOnePage =
     [...byGroup.values()].reduce((n, rows) => n + rows.length, 0) <= pageSize;
   if (useChanged(groupBy, fitsOnePage)) setToggledGroups(new Set());
+  // Ungrouped, the grids lead the in-situ rows as one group of their own,
+  // closed unless they are all there is or their coverage layer is on.
+  const gridGroupOpen =
+    griddapCoverageVisible ||
+    visibleRows.every((row) => row.cdm_data_type === "Grid");
   const isExpanded = useCallback(
     (key) =>
-      (fitsOnePage || parentGroupKeys(groupBy).includes(key)) !==
-      toggledGroups.has(key),
-    [fitsOnePage, groupBy, toggledGroups],
+      (grouped
+        ? fitsOnePage || parentGroupKeys(groupBy).includes(key)
+        : gridGroupOpen) !== toggledGroups.has(key),
+    [grouped, fitsOnePage, gridGroupOpen, groupBy, toggledGroups],
   );
 
   // Groups seen while the dimension's own filter was not narrowing it, so the
@@ -269,13 +352,40 @@ export default function DatasetsTable({
   // dataset under each of its values, so row entries can exceed the unique
   // dataset count; a parent header's count is its unique datasets.
   const renderItems = useMemo(() => {
-    if (!isGroupDimension(groupBy)) return visibleRows.map((row) => ({ row }));
+    if (!isGroupDimension(groupBy)) {
+      // Grids sort first (see sortDatasets), folded into a single row.
+      const gridCount = visibleRows.filter(
+        (row) => row.cdm_data_type === "Grid",
+      ).length;
+      if (isDownloadModal || gridCount === 0) {
+        return visibleRows.map((row) => ({ row }));
+      }
+      const grids = visibleRows.slice(0, gridCount);
+      return [
+        {
+          header: true,
+          group: GRID_KEY,
+          count: gridCount,
+          here: grids.filter((row) => pinnedPks.has(Number(row.pk))).length,
+          depth: 0,
+          expandable: true,
+        },
+        ...(isExpanded(GRID_KEY)
+          ? grids.map((row) => ({ row, group: GRID_KEY }))
+          : []),
+        ...visibleRows.slice(gridCount).map((row) => ({ row })),
+      ];
+    }
     const rowsOf = (key) => byGroup.get(key) ?? [];
     const sortKeys = (keys, sizeOf) => {
       const sorted = sortGroupKeys(keys, groupBy, t, i18n.language);
       if (sort.field === GROUP_SIZE) {
         const factor = sort.dir === "asc" ? 1 : -1;
         sorted.sort((a, b) => (sizeOf(a) - sizeOf(b)) * factor);
+      }
+      if (sorted.includes(GRID_KEY)) {
+        sorted.splice(sorted.indexOf(GRID_KEY), 1);
+        sorted.unshift(GRID_KEY);
       }
       // The groups the results no longer hold go under the ones they do.
       return [
@@ -358,6 +468,8 @@ export default function DatasetsTable({
     emptyKeys,
     isExpanded,
     sort,
+    pinnedPks,
+    isDownloadModal,
     i18n.language,
     t,
   ]);
@@ -369,6 +481,10 @@ export default function DatasetsTable({
     () => renderItems.reduce((n, item) => (item.header ? n : n + 1), 0),
     [renderItems],
   );
+
+  const foldedGridCount = renderItems.find(
+    (item) => item.header && item.group === GRID_KEY && !isExpanded(GRID_KEY),
+  )?.count;
 
   const pageCount = Math.max(1, Math.ceil(totalRowCount / pageSize));
   // Clamped rather than stored: a page can vanish under the list (the filters
@@ -452,10 +568,57 @@ export default function DatasetsTable({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPage(1);
     scrollListToTop();
-  }, [datasetsKey, sort, isDownloadModal, groupBy, pageSize, pinnedPks]);
+    // setPage(1) on page 1 doesn't re-render, which would leave the old stop.
+    syncTabStops();
+  }, [
+    datasetsKey,
+    sort,
+    isDownloadModal,
+    groupBy,
+    pageSize,
+    pinnedPks,
+    syncTabStops,
+  ]);
+
+  // Set by the pager: the new page opens on its first card, not the button.
+  const focusFirstRef = useRef(false);
+  // From the Datasets button, the sidebar's list does the same once it shows.
+  const openedFocus = !isDownloadModal && listFocusPending;
+  useEffect(() => {
+    if (hidden || !(openedFocus || focusFirstRef.current)) return;
+    const done = () => {
+      focusFirstRef.current = false;
+      if (openedFocus) setListFocusPending(false);
+    };
+    // With no results there is nothing to land on; don't keep the request
+    // for a later list the reader didn't just open.
+    if (visibleRows.length === 0) {
+      done();
+      return;
+    }
+    const entries = listEntries(listRef.current);
+    if (entries.length === 0) return;
+    done();
+    // The card may be sliding in: a scroll-into-view would shift its clipped
+    // parents instead of the list.
+    scrollListToTop();
+    activeEntryRef.current = firstEntry(entries);
+    syncTabStops();
+    focusEntry(activeEntryRef.current);
+  }, [
+    hidden,
+    openedFocus,
+    setListFocusPending,
+    visibleRows,
+    pageItems,
+    syncTabStops,
+  ]);
 
   const goToPage = (next) => {
-    setPage(Math.min(Math.max(next, 1), pageCount));
+    const target = Math.min(Math.max(next, 1), pageCount);
+    // On the same page nothing re-renders to consume the request.
+    if (target !== currentPage) focusFirstRef.current = true;
+    setPage(target);
     scrollListToTop();
   };
 
@@ -474,6 +637,10 @@ export default function DatasetsTable({
             <input
               type="checkbox"
               checked={selectAll}
+              disabled={selectAllDisabled}
+              ref={(input) => {
+                if (input) input.indeterminate = Boolean(selectAllMixed);
+              }}
               onChange={handleSelectAllDatasets}
             />
             {t("datasetsTableHeaderSelectAllTitle")}
@@ -482,15 +649,14 @@ export default function DatasetsTable({
         </>
       ) : (
         <div className="datasetsCardToolbar">
-          <button
-            type="button"
+          <ToggleButton
             className={classNames("datasetsCardFilters", {
               active: showFiltersModal,
               applied: !showFiltersModal && activeFilterCount > 0,
             })}
             data-testid="datasets-filters-button"
-            onClick={openFilters}
-            aria-pressed={showFiltersModal}
+            onChange={() => openFilters()}
+            isSelected={showFiltersModal}
             title={t("dockFiltersCountTitle", { count: activeFilterCount })}
           >
             <Filter size={13} aria-hidden="true" />
@@ -500,7 +666,7 @@ export default function DatasetsTable({
                 {activeFilterCount}
               </span>
             )}
-          </button>
+          </ToggleButton>
           {sortControl}
           <SelectPill
             label={t("datasetsCardGroupByLabel")}
@@ -508,6 +674,24 @@ export default function DatasetsTable({
             options={groupByOptions}
             onChange={setGroupBy}
           />
+          <ToggleButton
+            className="datasetsCardDensity"
+            data-testid="datasets-density-toggle"
+            onChange={() => setListDensity(compact ? "full" : "compact")}
+            isSelected={compact}
+            aria-label={t("datasetsCardDensityCompactTitle")}
+            title={t(
+              compact
+                ? "datasetsCardDensityComfortableTitle"
+                : "datasetsCardDensityCompactTitle",
+            )}
+          >
+            {compact ? (
+              <ViewList size={14} aria-hidden="true" />
+            ) : (
+              <ViewStacked size={14} aria-hidden="true" />
+            )}
+          </ToggleButton>
         </div>
       )}
 
@@ -553,11 +737,42 @@ export default function DatasetsTable({
         <div className="datasetsCardMapClickHint">
           <span className="datasetsCardMapClickSwatch" aria-hidden="true" />
           {t("datasetsCardMapClickHint")}
+          <button
+            type="button"
+            className="mapClickClear mapClickClearCompact"
+            data-testid="datasets-map-click-clear"
+            onClick={() => setFeatureQuery(null)}
+            title={t("mapSelectionClearTitle")}
+          >
+            <span className="mapClickClearIcon" aria-hidden="true">
+              <X size={18} />
+            </span>
+            {t("mapSelectionClearText")}
+          </button>
         </div>
       )}
+      {/* Focusable (-1) so a click on a card's blank space, or between cards,
+          hands focus to a card instead of leaving ↑/↓ to scroll. */}
+      {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- keyboard handling for the entries inside, each a real control */}
       <div
-        className="datasetsCardList"
+        className={classNames("datasetsCardList", { compact })}
         ref={listRef}
+        tabIndex={-1}
+        onKeyDown={handleListKeyDown}
+        onFocus={(event) => {
+          if (event.target !== listRef.current) {
+            activateEntryOf(event.target);
+            return;
+          }
+          // The list itself is never the stop: focus goes on to the current
+          // entry (the clicked card, else the first), without scrolling away.
+          const entries = listEntries(listRef.current);
+          const entry = entries.includes(activeEntryRef.current)
+            ? activeEntryRef.current
+            : firstEntry(entries);
+          if (entry) entryStop(entry).focus({ preventScroll: true });
+        }}
+        onMouseDown={(event) => activateEntryOf(event.target)}
         onScroll={(event) => {
           if (!hidden) scrollTopRef.current = event.currentTarget.scrollTop;
         }}
@@ -585,7 +800,7 @@ export default function DatasetsTable({
                   isDownloadModal={isDownloadModal}
                   downloadSizeEstimates={downloadSizeEstimates}
                   estimatesLoading={estimatesLoading}
-                  downloadLink={downloadLinksByPk?.get(item.row.pk)}
+                  downloadLink={downloadLinkByPk?.get(item.row.pk)}
                   onSelect={handleSelectDataset}
                   onRemove={isDownloadModal ? removeFromSelection : undefined}
                   onInspect={isDownloadModal ? undefined : setInspectDataset}
@@ -597,6 +812,17 @@ export default function DatasetsTable({
                   )}
                   t={t}
                   i18n={i18n}
+                />
+              );
+            }
+            if (!grouped) {
+              return (
+                <GridGroupHeader
+                  key="group:grid"
+                  count={item.count}
+                  here={item.here}
+                  open={isExpanded(GRID_KEY)}
+                  onToggle={() => toggleGroupExpanded(GRID_KEY)}
                 />
               );
             }
@@ -627,6 +853,13 @@ export default function DatasetsTable({
                     size={11}
                     aria-hidden="true"
                   />
+                  {item.group === GRID_KEY && (
+                    <Grid3x3Gap
+                      className="datasetsCardGroupIcon"
+                      size={13}
+                      aria-hidden="true"
+                    />
+                  )}
                   <span className="datasetsCardGroupTitle" title={label}>
                     {label}
                   </span>
@@ -634,11 +867,10 @@ export default function DatasetsTable({
                 </button>
                 {filter && (
                   <>
-                    <button
-                      type="button"
+                    <ToggleButton
                       className="datasetsCardGroupFilter"
-                      onClick={() => filter.toggle("include")}
-                      aria-pressed={filter.state === "include"}
+                      onChange={() => filter.toggle("include")}
+                      isSelected={filter.state === "include"}
                       aria-label={`${t("datasetsCardGroupIncludeAction")}: ${label}`}
                       title={t(
                         filter.state === "include"
@@ -651,12 +883,11 @@ export default function DatasetsTable({
                       ) : (
                         <Square size={13} aria-hidden="true" />
                       )}
-                    </button>
-                    <button
-                      type="button"
+                    </ToggleButton>
+                    <ToggleButton
                       className="datasetsCardGroupFilter exclude"
-                      onClick={() => filter.toggle("exclude")}
-                      aria-pressed={filter.state === "exclude"}
+                      onChange={() => filter.toggle("exclude")}
+                      isSelected={filter.state === "exclude"}
                       aria-label={`${t("filterOptionExcludeAction")}: ${label}`}
                       title={t(
                         filter.state === "exclude"
@@ -665,7 +896,7 @@ export default function DatasetsTable({
                       )}
                     >
                       <SlashCircle size={13} aria-hidden="true" />
-                    </button>
+                    </ToggleButton>
                   </>
                 )}
               </div>
@@ -682,6 +913,11 @@ export default function DatasetsTable({
         onPageSizeChange={setPageSize}
         label={t("datasetsPagerLabel")}
         perPageLabel={t("datasetsPagerPerPageLabel")}
+        rangeTitle={
+          foldedGridCount
+            ? t("datasetsPagerFoldedGrids", { count: foldedGridCount })
+            : undefined
+        }
       />
     </div>
   );

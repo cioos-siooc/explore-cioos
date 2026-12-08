@@ -11,16 +11,16 @@ file covers what a change has to satisfy before it merges. For what the system
 | -------------------- | ------------------------------------------- | --------------- |
 | `frontend/`          | Vite + React SPA                            | JS (ESM)        |
 | `web-api/`           | Express JSON + vector-tile API              | JS (CommonJS)   |
-| `harvester/`         | ERDDAP/OBIS/CKAN harvest, Prefect flows     | Python 3.13     |
-| `downloader/`        | Builds a user's download from ERDDAP/OBIS   | Python 3.13     |
-| `download_scheduler/`| Drains the download queue, emails the user  | Python 3.13     |
+| `harvester/`         | ERDDAP/OBIS/CKAN harvest, Prefect flows     | Python 3.14     |
+| `downloader/`        | Builds a user's download from ERDDAP/OBIS   | Python 3.14     |
+| `download_scheduler/`| Drains the download queue, emails the user  | Python 3.14     |
 | `database/`          | Numbered SQL: schema + functions            | SQL             |
 | `nginx/`, `test/`    | Edge proxy; integration smoke tests         | conf, JS        |
 
 ## Setup
 
-Python uses [uv](https://docs.astral.sh/uv/); the repo pins 3.13
-(`.python-version`) and every project bounds itself to `>=3.13,<3.14`.
+Python uses [uv](https://docs.astral.sh/uv/); the repo pins 3.14
+(`.python-version`) and every project bounds itself to `>=3.14,<3.15`.
 
 ```sh
 uv sync                      # root workspace (harvester + download_scheduler)
@@ -43,8 +43,8 @@ the four `uv.lock` files. The JS hooks run from the root `node_modules`, so
 uvx pre-commit install
 ```
 
-Then run what CI runs. **Integration Tests** is the deploy gate, so anything
-failing here blocks a release:
+Then run what CI runs. Integration Tests, Web API Tests and Frontend Tests all
+gate the deploy, so anything failing here blocks a release:
 
 ```sh
 uvx ruff check .                    # config: [tool.ruff] in ./pyproject.toml
@@ -90,8 +90,9 @@ Postgres or Docker behaviour. Keep that.
 - One concern per PR. The backlog items in `TODO-cde-revisions.md` are written
   to be taken one at a time.
 - `CODEOWNERS` requests review automatically.
-- Deploys are triggered by publishing a GitHub release, not by merging: `beta*`
-  deploys beta, `vX.Y.Z-rc.N` staging, `vX.Y.Z` production — see
+- Merging to `main` deploys staging. Only a full (not prerelease) `vX.Y.Z`
+  release deploys production, and only for a `main` commit that staging
+  deployed successfully. Prereleases deploy nothing. See
   "Deployment" in `README.md` and `.github/workflows/deploy.yml`.
 
 ## Things that will bite you
@@ -104,5 +105,6 @@ Postgres or Docker behaviour. Keep that.
   stay `CREATE OR REPLACE`-safe.
 - **Redis caches API responses.** `FLUSHALL` before measuring anything, and
   never warm a data endpoint before a harvest finishes.
-- **The harvest config is never baked into an image.** Supply it at run time
-  (`HARVEST_CONFIG_B64`, `HARVEST_CONFIG_FILE`, or a mount).
+- **The worker image bakes every committed `harvest_config.*.yaml`** and uses
+  the production one. `HARVEST_CONFIG_FILE` picks another baked or mounted file;
+  `HARVEST_CONFIG_B64` overrides everything.

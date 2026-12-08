@@ -2,10 +2,36 @@ import js from "@eslint/js";
 import globals from "globals";
 import react from "eslint-plugin-react";
 import reactHooks from "eslint-plugin-react-hooks";
+import jsxA11y from "eslint-plugin-jsx-a11y";
 import prettier from "eslint-config-prettier";
 
 // Three runtimes live in this repo, so each gets its own scope: the frontend is
 // browser ESM with JSX, web-api is Node CommonJS, test/ is Node ESM.
+// Interactive controls come from frontend/src/components/ui/, which wraps
+// react-aria-components. Hand-built widget roles and global key/pointer
+// listeners are where focus, Escape and touch handling get forgotten.
+const WIDGET_ROLES =
+  "menu|menuitem|listbox|option|dialog|tooltip|tab|tablist|switch|slider|checkbox|combobox";
+const handBuiltControls = [
+  "error",
+  {
+    selector: `JSXAttribute[name.name='role'] > Literal[value=/^(${WIDGET_ROLES})$/]`,
+    message:
+      "Hand-built widget role: use (or add) a react-aria-components wrapper in src/components/ui/.",
+  },
+  {
+    selector: "JSXAttribute[name.name=/^aria-(pressed|checked)$/]",
+    message:
+      "Hand-built toggle or checkbox: use ToggleButton, Checkbox or Switch from src/components/ui/.",
+  },
+  {
+    selector:
+      "CallExpression[callee.property.name='addEventListener'][callee.object.name=/^(document|window)$/][arguments.0.value=/^(keydown|mousedown|pointerdown)$/]",
+    message:
+      "Global key/pointer listener: Escape, click-outside and arrow keys come from react-aria-components via src/components/ui/.",
+  },
+];
+
 const shared = {
   eqeqeq: ["error", "always", { null: "ignore" }],
   "no-var": "error",
@@ -29,6 +55,10 @@ export default [
       "**/dist/**",
       "**/build/**",
       "**/coverage/**",
+      // Playwright's own output, gitignored the same way the three above are —
+      // its trace viewer is a bundled 500KB file that eslint chokes on.
+      "**/playwright-report/**",
+      "**/test-results/**",
       "**/node_modules/**",
       "**/.venv/**",
       "**/venv/**",
@@ -57,6 +87,15 @@ export default [
   },
   reactHooks.configs.flat.recommended,
   {
+    files: ["frontend/src/**/*.{js,jsx}"],
+    ...jsxA11y.flatConfigs.recommended,
+    rules: {
+      ...jsxA11y.flatConfigs.recommended.rules,
+      // `role` on a component is a prop (Spinner's role={null}), not ARIA.
+      "jsx-a11y/aria-role": ["error", { ignoreNonDOM: true }],
+    },
+  },
+  {
     files: ["frontend/**/*.{js,jsx,mjs}"],
     rules: {
       ...shared,
@@ -67,6 +106,15 @@ export default [
     },
   },
   {
+    files: ["frontend/src/**/*.{js,jsx}"],
+    ignores: [
+      "frontend/src/components/ui/**",
+      "frontend/src/**/*.test.{js,jsx}",
+      "frontend/src/test/**",
+    ],
+    rules: { "no-restricted-syntax": handBuiltControls },
+  },
+  {
     // Vite config runs in Node, not the browser.
     files: ["frontend/*.{js,mjs}"],
     languageOptions: { globals: globals.node },
@@ -74,7 +122,10 @@ export default [
   {
     // Vitest runs with globals: true, so these are ambient in the unit tests
     // and in the helpers under src/test/ that they share.
-    files: ["frontend/src/**/*.test.{js,jsx}", "frontend/src/test/**/*.{js,jsx}"],
+    files: [
+      "frontend/src/**/*.test.{js,jsx}",
+      "frontend/src/test/**/*.{js,jsx}",
+    ],
     languageOptions: {
       globals: {
         describe: "readonly",

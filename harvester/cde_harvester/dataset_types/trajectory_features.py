@@ -23,8 +23,10 @@ from cde_harvester.core.day_sets import bucket_index_to_day, day_bucket_group
 from cde_harvester.core.errors import ResponseTooLargeError
 from cde_harvester.core.harvest_warnings import (
     DEPTH_RANGE_UNAVAILABLE,
+    MAX_ITEMS,
     PROFILE_COUNT_UNAVAILABLE,
     TRAJECTORY_DATA_INCOMPLETE,
+    TRAJECTORY_ID_PER_SEGMENT,
 )
 from cde_harvester.sources.erddap.client import ERDDAP
 
@@ -220,7 +222,7 @@ def _first_fix_per_interval(df, traj_var, interval_seconds):
         return df
     if traj_var:
         df[traj_var] = df[traj_var].astype(str)
-    epoch_seconds = df["time"].astype("int64") // 10**9
+    epoch_seconds = df["time"].dt.as_unit("s").astype("int64")
     bucket = (epoch_seconds // interval_seconds) * interval_seconds
     group_cols = ([traj_var] if traj_var else []) + [bucket]
     return (
@@ -332,14 +334,15 @@ def _decimate_tracks(points, max_points=None, always_simplify=False):
         # cap is soft against it (overshoot <= route length / max chord).
         return _densify_long_chords(group, simplified)
 
-    return (
-        # _densify_long_chords maps rows positionally and needs a unique index;
-        # the fallback path concatenates frames with repeating indices.
-        points.reset_index(drop=True)
-        .groupby("trajectory_id", dropna=False, group_keys=False)
-        .apply(_cap)
-        .reset_index(drop=True)
-    )
+    # _densify_long_chords maps rows positionally and needs a unique index;
+    # the fallback path concatenates frames with repeating indices.
+    points = points.reset_index(drop=True)
+    if points.empty:
+        return points
+    # Iterated rather than .apply(): pandas 3 drops the grouping column from
+    # apply's frames.
+    groups = points.groupby("trajectory_id", dropna=False)
+    return pd.concat([_cap(group) for _, group in groups], ignore_index=True)
 
 
 def extract_track_points(dataset, per_profile=False):
@@ -451,6 +454,25 @@ def extract_track_points(dataset, per_profile=False):
     return points
 
 
+def _warn_if_per_segment_ids(dataset, days, traj_var):
+    """More ids than days, most within a single day: the cf_role points at a
+    per-dive/profile counter (C-PROOF gliders on cioosatlantic use
+    profile_id), so one deployment is split into hundreds of trajectories."""
+    n_traj = days["trajectory_id"].nunique()
+    n_days = days["day"].nunique()
+    median_days = days.groupby("trajectory_id").size().median()
+    if n_traj > n_days and median_days <= 1:
+        first_ids = days.sort_values("day", kind="stable")["trajectory_id"].unique()
+        dataset.warnings.add(
+            TRAJECTORY_ID_PER_SEGMENT,
+            f"cf_role=trajectory_id variable '{traj_var}' gives {n_traj} "
+            f"trajectories over {n_days} days (median {median_days:g} day "
+            "each); likely a per-dive/profile id, not a deployment id",
+            items=list(first_ids[:MAX_ITEMS]),
+            count=n_traj,
+        )
+
+
 def extract_day_stats(dataset, count_profiles=False):
     """Deliberately position-free: the database joins track points by day."""
     log = dataset.logger
@@ -527,6 +549,9 @@ def extract_day_stats(dataset, count_profiles=False):
 
     if days.empty:
         log.warning("No trajectory days found for %s", dataset.id)
+        dataset.no_features_reason = (
+            "No trajectory days found: no record has a parseable time"
+        )
         return days
 
     # Read by get_df() (n_profiles = missions) and extract_track_points.
@@ -572,6 +597,8 @@ def extract_day_stats(dataset, count_profiles=False):
     days["dataset_id"] = dataset.id
     days["erddap_url"] = dataset.erddap_url
     days = days.dropna(subset=["day"])
+    if traj_var:
+        _warn_if_per_segment_ids(dataset, days, traj_var)
 
     log.info(
         "Extracted %d trajectory days across %d trajectories for %s",

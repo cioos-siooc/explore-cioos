@@ -4,23 +4,27 @@ export const MOBILE_WIDTH = 390;
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 const TOUCH_QUERY = "(hover: none)";
+const DARK_SCHEME_QUERY = "(prefers-color-scheme: dark)"; // asked by react-data-table-component 8
 
 let currentWidth = DESKTOP_WIDTH;
+let currentHeight = Infinity;
 let touchScreen = false;
 const liveQueries = new Set();
 
 // Only the forms this codebase writes; anything else is a typo, and answering
-// `false` would hide it. Height never moves, so (max-height) reads as tall.
+// `false` would hide it. Height stays tall unless a test sets it.
 function evaluate(query) {
   if (query.includes(",")) return query.split(",").some(evaluate);
-  if (/^\(\s*max-height:\s*\d+px\s*\)$/.test(query.trim())) return false;
+  const maxHeight = /^\(\s*max-height:\s*(\d+)px\s*\)$/.exec(query.trim());
+  if (maxHeight) return currentHeight <= Number(maxHeight[1]);
   if (query.trim() === REDUCED_MOTION_QUERY) return false;
   if (query.trim() === TOUCH_QUERY) return touchScreen;
+  if (query.trim() === DARK_SCHEME_QUERY) return false;
   const match = /^\(\s*(min|max)-width:\s*(\d+)px\s*\)$/.exec(query.trim());
   if (!match) {
     throw new Error(
       `Unsupported media query in test: "${query}". ` +
-        "Only (min-width: Npx), (max-width: Npx), (max-height: Npx), comma lists of those, (hover: none) and reduced motion are handled — see src/test/viewport.js.",
+        "Only (min-width: Npx), (max-width: Npx), (max-height: Npx), comma lists of those, (hover: none), reduced motion and a dark colour scheme are handled — see src/test/viewport.js.",
     );
   }
   const [, bound, px] = match;
@@ -63,6 +67,13 @@ export function setViewportWidth(width) {
   liveQueries.forEach((mql) => mql.dispatch());
 }
 
+// Call before render, or inside act() when the change should flush updates.
+export function setViewportHeight(height) {
+  currentHeight = height;
+  window.innerHeight = height;
+  liveQueries.forEach((mql) => mql.dispatch());
+}
+
 export function setTouchScreen(touch) {
   touchScreen = touch;
   liveQueries.forEach((mql) => mql.dispatch());
@@ -70,6 +81,7 @@ export function setTouchScreen(touch) {
 
 export function resetViewport() {
   currentWidth = DESKTOP_WIDTH;
+  currentHeight = Infinity;
   touchScreen = false;
   liveQueries.clear();
 }

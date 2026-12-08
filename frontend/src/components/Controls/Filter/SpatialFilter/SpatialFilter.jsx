@@ -11,6 +11,8 @@ import {
 import { useTranslation } from "react-i18next";
 
 import {
+  areaFromBounds,
+  parseArea,
   polygonBounds,
   polygonIsRectangle,
   polygonToWkt,
@@ -23,21 +25,23 @@ import {
 import { useSelection } from "../../../../state/selection/SelectionProvider.jsx";
 import { useUI } from "../../../../state/ui/UIProvider.jsx";
 import {
+  useApplyArea,
   useGoToRegion,
   useRegionMatches,
 } from "../../../../state/useRegionSearch.js";
+import Button from "../../../ui/Button.jsx";
 import Spinner from "../../../ui/Spinner.jsx";
 import "../MultiCheckboxFilter/styles.css";
 import "./styles.css";
 
 // An area becomes the area filter as its outline or its box, and any place can
 // just be gone to. Picking closes the modal so the map is in view.
-function PlaceSearch() {
+function PlaceSearch({ children }) {
   const { t } = useTranslation();
   const { setShowFiltersModal } = useUI();
   const goTo = useGoToRegion();
   const [term, setTerm] = useState("");
-  const { places, loading } = useRegionMatches(term.trim());
+  const { places, loading, failed } = useRegionMatches(term.trim());
 
   const pick = (place, shape) => {
     setShowFiltersModal(false);
@@ -49,9 +53,11 @@ function PlaceSearch() {
   ];
 
   return (
-    <div className="spatialFilterPlaces">
+    <section>
       <label className="spatialFilterPlacesLabel">
-        {t("spatialFilterPlaceLabel")}
+        <span className="spatialFilterSectionTitle">
+          {t("spatialFilterPlaceLabel")}
+        </span>
         <input
           className="filterSearch"
           type="text"
@@ -125,10 +131,208 @@ function PlaceSearch() {
           {t("regionSearchLoading")}
         </div>
       )}
+      {failed && (
+        <div role="status" className="spatialFilterPlacesLoading">
+          {t("regionSearchFailed")}
+        </div>
+      )}
       <p className="spatialFilterPlacesSource">
         {t("spatialFilterPlaceSource")}
       </p>
-    </div>
+      {children}
+    </section>
+  );
+}
+
+const SIDES = ["north", "west", "east", "south"];
+const SIDE_LABELS = {
+  north: "spatialFilterNorth",
+  west: "spatialFilterWest",
+  east: "spatialFilterEast",
+  south: "spatialFilterSouth",
+};
+
+// The area as numbers to edit: its bounds, as a box, and its outline as WKT,
+// which also takes a pasted box. Keyed on the area by its caller, so a new
+// drawing replaces whatever was being typed. Applying closes the modal so the
+// map is in view.
+function AreaEditor({ polygon }) {
+  const { t } = useTranslation();
+  const { setShowFiltersModal } = useUI();
+  const applyArea = useApplyArea();
+  const [initialBounds] = useState(() => {
+    const current = polygon && polygonBounds(polygon);
+    return Object.fromEntries(
+      SIDES.map((side) => [side, current ? current[side].toFixed(4) : ""]),
+    );
+  });
+  const [bounds, setBounds] = useState(initialBounds);
+  const [initialWkt] = useState(() => (polygon ? polygonToWkt(polygon) : ""));
+  const [wkt, setWkt] = useState(initialWkt);
+  const [invalid, setInvalid] = useState();
+  const boundsChanged = SIDES.some(
+    (side) =>
+      bounds[side] !== initialBounds[side] &&
+      Number.parseFloat(bounds[side]) !==
+        Number.parseFloat(initialBounds[side]),
+  );
+
+  const [wktCopied, setWktCopied] = useState(false);
+  useEffect(() => {
+    if (!wktCopied) return;
+    const timer = setTimeout(() => setWktCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [wktCopied]);
+
+  function apply(event, which, ring) {
+    event.preventDefault();
+    if (!ring) {
+      setInvalid(which);
+      return;
+    }
+    setShowFiltersModal(false);
+    applyArea(ring);
+  }
+
+  return (
+    <>
+      <section>
+        <h3 className="spatialFilterSectionTitle">
+          {t("spatialFilterBoxTitle")}
+        </h3>
+        <p className="spatialFilterSectionHint">{t("spatialFilterBoxHint")}</p>
+        <form
+          className="spatialFilterBoundsForm"
+          noValidate
+          onSubmit={(e) =>
+            apply(
+              e,
+              "bounds",
+              areaFromBounds(
+                Object.fromEntries(
+                  SIDES.map((side) => [side, Number.parseFloat(bounds[side])]),
+                ),
+              ),
+            )
+          }
+        >
+          <div className="spatialFilterBounds">
+            {SIDES.map((side) => (
+              <label
+                key={side}
+                className={`spatialFilterBounds${side[0].toUpperCase()}${side.slice(1)}`}
+              >
+                {t(SIDE_LABELS[side])}
+                <input
+                  type="number"
+                  step="any"
+                  inputMode="decimal"
+                  data-testid={`spatial-filter-${side}`}
+                  value={bounds[side]}
+                  aria-invalid={invalid === "bounds"}
+                  aria-describedby={
+                    invalid === "bounds"
+                      ? "spatial-filter-bounds-error"
+                      : undefined
+                  }
+                  onChange={(e) => {
+                    setInvalid(undefined);
+                    setBounds((prev) => ({ ...prev, [side]: e.target.value }));
+                  }}
+                />
+              </label>
+            ))}
+          </div>
+          {invalid === "bounds" && (
+            <p
+              id="spatial-filter-bounds-error"
+              className="spatialFilterError"
+              role="alert"
+            >
+              {t("spatialFilterBoundsInvalid")}
+            </p>
+          )}
+          <div className="spatialFilterActions">
+            <button
+              type="submit"
+              className="spatialFilterApply"
+              disabled={!boundsChanged}
+            >
+              <BoundingBox size={14} aria-hidden="true" />
+              {t("spatialFilterApplyBox")}
+            </button>
+          </div>
+        </form>
+      </section>
+      <section>
+        <h3 className="spatialFilterSectionTitle">
+          {t("spatialFilterWktTitle")}
+        </h3>
+        <form
+          className="spatialFilterWktForm"
+          noValidate
+          onSubmit={(e) => apply(e, "wkt", parseArea(wkt))}
+        >
+          <label className="spatialFilterWktLabel">
+            {t("spatialFilterWktLabel")}
+            <textarea
+              className="spatialFilterWkt"
+              data-testid="spatial-filter-wkt"
+              value={wkt}
+              placeholder="POLYGON((-67 44, -64 44, -64 46, -67 44))"
+              aria-invalid={invalid === "wkt"}
+              aria-describedby={
+                invalid === "wkt" ? "spatial-filter-wkt-error" : undefined
+              }
+              onChange={(e) => {
+                setInvalid(undefined);
+                setWkt(e.target.value);
+              }}
+            />
+          </label>
+          {invalid === "wkt" && (
+            <p
+              id="spatial-filter-wkt-error"
+              className="spatialFilterError"
+              role="alert"
+            >
+              {t("spatialFilterWktInvalid")}
+            </p>
+          )}
+          <div className="spatialFilterActions">
+            {polygon && (
+              <button
+                type="button"
+                className="spatialFilterPlaceAction"
+                onClick={() => {
+                  navigator.clipboard.writeText(polygonToWkt(polygon));
+                  setWktCopied(true);
+                }}
+              >
+                {wktCopied ? (
+                  <Check2 size={14} aria-hidden="true" />
+                ) : (
+                  <Clipboard size={14} aria-hidden="true" />
+                )}
+                {t(
+                  wktCopied
+                    ? "copiedSelectionWktTitle"
+                    : "copySelectionWktTitle",
+                )}
+              </button>
+            )}
+            <button
+              type="submit"
+              className="spatialFilterApply"
+              disabled={wkt === initialWkt}
+            >
+              <Pentagon size={14} aria-hidden="true" />
+              {t("spatialFilterApplyWkt")}
+            </button>
+          </div>
+        </form>
+      </section>
+    </>
   );
 }
 
@@ -140,21 +344,11 @@ export default function SpatialFilter() {
   const { polygon, areaPlace } = useSelection();
   const { setShowFiltersModal } = useUI();
 
-  const [wktCopied, setWktCopied] = useState(false);
-  useEffect(() => {
-    if (!wktCopied) return;
-    const timer = setTimeout(() => setWktCopied(false), 1500);
-    return () => clearTimeout(timer);
-  }, [wktCopied]);
-
-  const hasSelection = Boolean(polygon);
-  const activeMode = hasSelection
+  const activeMode = polygon
     ? polygonIsRectangle(polygon)
       ? "box"
       : "polygon"
     : undefined;
-  const bounds = hasSelection ? polygonBounds(polygon) : undefined;
-  const wkt = hasSelection ? polygonToWkt(polygon) : "";
 
   function startDraw(mode) {
     setShowFiltersModal(false);
@@ -163,88 +357,53 @@ export default function SpatialFilter() {
 
   return (
     <div className="spatialFilterOptions">
-      <div className="multiCheckboxFilter">
-        <div
-          className={`optionButton ${activeMode === "box" ? "selected" : ""}`}
-          onClick={() => startDraw("box")}
-        >
-          <BoundingBox />
-          <span className="optionName">{t("drawBoundingBoxOption")}</span>
-        </div>
-        <div
-          className={`optionButton ${activeMode === "polygon" ? "selected" : ""}`}
-          onClick={() => startDraw("polygon")}
-        >
-          <Pentagon />
-          <span className="optionName">{t("drawPolygonOption")}</span>
-        </div>
-      </div>
-      <PlaceSearch />
-      {hasSelection && (
-        <div className="spatialFilterDetails">
-          {areaPlace && (
-            <p className="spatialFilterPlaceApplied">
-              <span className="spatialFilterPlaceAppliedName">
-                {areaPlace.name}
-              </span>
-              <a
-                href={regionRecordUrl(
-                  areaPlace.cgndbid,
-                  i18n.language?.startsWith("fr") ? "fr" : "en",
-                )}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="spatial-filter-place-record"
-              >
-                {t("spatialFilterPlaceRecord")}
-                <BoxArrowUpRight size={12} aria-hidden="true" />
-              </a>
-            </p>
-          )}
-          <dl className="spatialFilterBounds">
-            <div className="spatialFilterBoundsNorth">
-              <dt>{t("spatialFilterNorth")}</dt>
-              <dd>{bounds.north.toFixed(4)}</dd>
-            </div>
-            <div className="spatialFilterBoundsWest">
-              <dt>{t("spatialFilterWest")}</dt>
-              <dd>{bounds.west.toFixed(4)}</dd>
-            </div>
-            <div className="spatialFilterBoundsEast">
-              <dt>{t("spatialFilterEast")}</dt>
-              <dd>{bounds.east.toFixed(4)}</dd>
-            </div>
-            <div className="spatialFilterBoundsSouth">
-              <dt>{t("spatialFilterSouth")}</dt>
-              <dd>{bounds.south.toFixed(4)}</dd>
-            </div>
-          </dl>
-          <label className="spatialFilterWktLabel">
-            WKT
-            <textarea
-              className="spatialFilterWkt"
-              readOnly
-              value={wkt}
-              onFocus={(e) => e.target.select()}
-            />
-          </label>
-          <button
-            type="button"
-            className="spatialFilterCopyWkt"
-            onClick={() => {
-              navigator.clipboard.writeText(wkt);
-              setWktCopied(true);
-            }}
+      <section>
+        <h3 className="spatialFilterSectionTitle">
+          {t("spatialFilterDrawTitle")}
+        </h3>
+        <p className="spatialFilterSectionHint">{t("spatialFilterDrawHint")}</p>
+        <div className="multiCheckboxFilter">
+          <Button
+            className={`optionButton ${activeMode === "box" ? "selected" : ""}`}
+            onPress={() => startDraw("box")}
           >
-            {wktCopied ? (
-              <Check2 size={14} aria-hidden="true" />
-            ) : (
-              <Clipboard size={14} aria-hidden="true" />
-            )}
-            {t(wktCopied ? "copiedSelectionWktTitle" : "copySelectionWktTitle")}
-          </button>
+            <BoundingBox aria-hidden="true" />
+            <span className="optionName">{t("drawBoundingBoxOption")}</span>
+          </Button>
+          <Button
+            className={`optionButton ${activeMode === "polygon" ? "selected" : ""}`}
+            onPress={() => startDraw("polygon")}
+          >
+            <Pentagon aria-hidden="true" />
+            <span className="optionName">{t("drawPolygonOption")}</span>
+          </Button>
         </div>
-      )}
+      </section>
+      <PlaceSearch>
+        {areaPlace && (
+          <p className="spatialFilterPlaceApplied">
+            <span className="spatialFilterPlaceAppliedName">
+              {areaPlace.name}
+            </span>
+            <a
+              href={regionRecordUrl(
+                areaPlace.cgndbid,
+                i18n.language?.startsWith("fr") ? "fr" : "en",
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="spatial-filter-place-record"
+            >
+              {t("spatialFilterPlaceRecord")}
+              <BoxArrowUpRight size={12} aria-hidden="true" />
+            </a>
+          </p>
+        )}
+      </PlaceSearch>
+      <AreaEditor
+        key={polygon ? polygonToWkt(polygon) : "none"}
+        polygon={polygon}
+      />
     </div>
   );
 }

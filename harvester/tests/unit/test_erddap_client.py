@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 import pytest
 import requests
+from cde_harvester.sources.erddap import client
 from conftest import (
     ERDDAP_ALL_DATASETS_CSV,
     ERDDAP_INFO_CSV,
@@ -216,3 +217,121 @@ class TestCroissantVersionGate:
         erddap = self._erddap_with(version_text)
         digest, has_files, reason = erddap.get_croissant_fingerprint(ERDDAP_URL, "ds1")
         assert digest and has_files and reason is None
+
+    def test_unescaped_backslash_is_tolerated(self):
+        erddap = self._erddap_with("ERDDAP_version=2.31\n")
+        self.CROISSANT = (
+            r'{"description": "GPRMC\.EWHEM", "name": "a\\.b \"q\" é",'
+            r' "distribution": [{"@type": "cr:FileObject", "name": "a.nc"}]}'
+        )
+        digest, has_files, reason = erddap.get_croissant_fingerprint(ERDDAP_URL, "ds1")
+        assert digest and has_files and reason is None
+        assert client._loads_croissant(self.CROISSANT)["description"] == r"GPRMC\.EWHEM"
+        assert client._loads_croissant(self.CROISSANT)["name"] == r'a\.b "q" é'
+
+    def test_harvest_version_bump_changes_the_hash(self, monkeypatch):
+        erddap = self._erddap_with("ERDDAP_version=2.28\n")
+        before, _, _ = erddap.get_croissant_fingerprint(ERDDAP_URL, "ds1")
+        monkeypatch.setattr(client, "HARVEST_VERSION", client.HARVEST_VERSION + 1)
+        after, _, _ = erddap.get_croissant_fingerprint(ERDDAP_URL, "ds1")
+        assert before != after
+
+
+class TestMovedServerFingerprint:
+    def test_hash_survives_the_move(self):
+        def doc(host):
+            return {
+                "url": "https://erddap.cioosatlantic.ca/erddap/tabledap/ds1.html",
+                "distribution": [{"@type": "cr:FileObject",
+                                  "contentUrl": f"https://{host}/erddap/files/ds1.manifest"}],
+            }
+        assert client._croissant_digest(doc("erddap.cioosatlantic.ca")) == client._croissant_digest(
+            doc("cioosatlantic.ca")
+        )
+
+
+class TestDatabaseBackedFingerprint:
+    """No file list: only a finished deployment's Croissant is trusted."""
+
+    def _fingerprint(self, croissant):
+        erddap = _make_erddap()
+        erddap.session.get.side_effect = lambda url, **kw: MockResponse(
+            text="ERDDAP_version=2.31\n" if url.endswith("/version") else croissant
+        )
+        return erddap.get_croissant_fingerprint(ERDDAP_URL, "ds1")
+
+    def test_closed_temporal_coverage_is_reliable(self):
+        digest, reliable, reason = self._fingerprint(
+            '{"temporalCoverage": "2021-05-28T21:45:00Z/2022-11-25T19:45:00Z"}'
+        )
+        assert digest and reliable and reason is None
+
+    def _on_day(self, monkeypatch, day):
+        monkeypatch.setattr(client.time, "time", lambda: day * 86400)
+
+    def test_hash_rolls_over_once_per_refresh_period(self, monkeypatch):
+        croissant = '{"temporalCoverage": "2021-05-28T21:45:00Z/2022-11-25T19:45:00Z"}'
+        hashes = set()
+        for day in range(1_000, 1_000 + client.DB_REFRESH_DAYS):
+            self._on_day(monkeypatch, day)
+            hashes.add(self._fingerprint(croissant)[0])
+        assert len(hashes) == 2
+
+    def test_a_day_refreshes_only_some_datasets(self, monkeypatch):
+        ids = [f"profile_{i}" for i in range(300)]
+        self._on_day(monkeypatch, 1_000)
+        before = [client._refresh_period(i) for i in ids]
+        self._on_day(monkeypatch, 1_001)
+        rolled = sum(a != client._refresh_period(i) for a, i in zip(before, ids, strict=True))
+        assert 0 < rolled < len(ids) / 5
+
+    @pytest.mark.parametrize("croissant", [
+        "{}",
+        '{"temporalCoverage": "2021-05-28T21:45:00Z/.."}',
+        '{"temporalCoverage": "2021-05-28T21:45:00Z"}',
+    ])
+    def test_ongoing_or_unknown_coverage_is_not_hashed(self, croissant):
+        from cde_harvester.core.errors import HASH_NO_FILE_LIST
+        assert self._fingerprint(croissant) == (None, False, HASH_NO_FILE_LIST)
+
+
+class TestRequestCache:
+    @pytest.fixture
+    def erddap(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        with patch("cde_harvester.sources.erddap.client.requests.Session") as session_cls:
+            session_cls.return_value = MagicMock()
+            erddap = client.ERDDAP(ERDDAP_URL, cache_requests=True)
+        erddap.session.get.side_effect = lambda url, **_: MockResponse(
+            text=ERDDAP_INFO_CSV, url=url
+        )
+        yield erddap
+        erddap.cache.close()
+
+    def test_repeated_query_is_served_from_disk(self, erddap):
+        first = erddap.erddap_csv_to_df("/info/ds/index.csv", skiprows=[])
+        second = erddap.erddap_csv_to_df("/info/ds/index.csv", skiprows=[])
+        assert erddap.session.get.call_count == 1
+        pd.testing.assert_frame_equal(first, second)
+
+    def test_all_datasets_listing_is_never_cached(self, erddap):
+        erddap.session.get.side_effect = lambda url, **_: MockResponse(
+            text=ERDDAP_ALL_DATASETS_CSV, url=url
+        )
+        erddap.get_all_datasets()
+        erddap.get_all_datasets()
+        assert erddap.session.get.call_count == 2
+
+    def test_error_responses_are_not_cached(self, erddap):
+        erddap.session.get.side_effect = lambda url, **_: MockResponse(
+            text="Your query produced no matching results", status_code=500, url=url
+        )
+        erddap.erddap_csv_to_df("/tabledap/ds.csv?time")
+        erddap.erddap_csv_to_df("/tabledap/ds.csv?time")
+        assert erddap.session.get.call_count == 2
+
+    def test_expired_entry_is_fetched_again(self, erddap, monkeypatch):
+        monkeypatch.setattr(client, "CACHE_TTL_SECONDS", -1)
+        erddap.erddap_csv_to_df("/info/ds/index.csv", skiprows=[])
+        erddap.erddap_csv_to_df("/info/ds/index.csv", skiprows=[])
+        assert erddap.session.get.call_count == 2

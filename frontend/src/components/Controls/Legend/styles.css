@@ -7,7 +7,7 @@
   --legend-swatch: calc(12px + var(--legend-grow) / 200);
   --legend-row: calc(15px + var(--legend-grow) / 200);
   --legend-bar: calc(10px + var(--legend-grow) / 200);
-  --legend-switch: calc(16px + var(--legend-grow) / 200);
+  --legend-switch: calc(12px + var(--legend-grow) / 200);
 }
 
 .mapLegend {
@@ -16,8 +16,10 @@
 
   /* Stops a long key list short of the centred top bar. */
   --legend-top-reserve: 108px;
-  --cioos-font-size-3xs: calc(10px + var(--legend-grow) / 400);
-  --cioos-font-size-2xs: calc(10px + var(--legend-grow) / 400);
+
+  /* 11px floor: the ticks and group labels are what the ramp is read by. */
+  --cioos-font-size-3xs: calc(11px + var(--legend-grow) / 400);
+  --cioos-font-size-2xs: calc(11px + var(--legend-grow) / 400);
   --cioos-font-size-xs: calc(11px + var(--legend-grow) / 400);
 
   position: fixed;
@@ -103,13 +105,17 @@
   margin-bottom: 3px;
 }
 
+.legendGroupIcon {
+  flex: 0 0 auto;
+}
+
 .legendGroupLabelRow .form-check.form-switch {
   flex: 0 0 auto;
   margin: 0;
 }
 
 /* Upper case against sentence-case sub-captions: two uppercase levels read as
-   one at 10px. */
+   one at 11px. */
 .legendGroupLabel {
   /* Shrinks to its words so the ⓘ after it reads as belonging to it. */
   flex: 0 1 auto;
@@ -131,11 +137,16 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 1px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+
+  /* A 24px target (WCAG 2.5.8) that still sits in its row like the icon. */
+  margin: -5px -5px -5px 0;
   border: none;
   border-radius: 50%;
   background: transparent;
-  color: var(--cioos-ink-40);
+  color: var(--cioos-ink-60);
   cursor: pointer;
 }
 
@@ -270,9 +281,23 @@
 }
 
 .legendColorBar {
+  position: relative;
   height: var(--legend-bar);
   border-radius: 3px;
   border: 1px solid var(--cioos-hairline);
+}
+
+/* Spans the bar's full height, with a dark core and light edges so it reads
+   over both the near-black deep end and the red shallows. */
+.legendDepthMarker {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  transform: translateX(-50%);
+  background: var(--cioos-ink);
+  box-shadow: 0 0 0 1px var(--cioos-white);
+  border-radius: 1px;
 }
 
 .legendColorBarTicks {
@@ -300,6 +325,11 @@
   transform: translateX(-100%);
 }
 
+/* Separates the two size/value pairs of the marker key. */
+.legendSizeKey .legendItemLabel + .legendSwatch {
+  margin-left: 6px;
+}
+
 /* These stand in their group's label row (see renderGroup), so they shrink to
    their words like a group label does. */
 .legendLayerItems {
@@ -308,6 +338,12 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.legendLayerItem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 /* Card-wide: the observations switch sits in a group label row and has to
@@ -326,7 +362,7 @@
   height: calc(var(--legend-switch) - 4px);
 }
 
-.mapLegend .form-switch .form-check-input:checked::before {
+.mapLegend .form-switch[data-selected] .form-check-input::before {
   transform: translateX(12px);
 }
 
@@ -380,7 +416,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 1px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin: -4.5px;
   border: none;
   border-radius: 50%;
   background: transparent;
@@ -388,12 +427,12 @@
   cursor: pointer;
 }
 
-.legendCreditsButton:hover {
+.legendCreditsButton[data-hovered] {
   color: var(--cioos-ink);
   background-color: var(--cioos-surface-2);
 }
 
-.legendCreditsButton:focus-visible {
+.legendCreditsButton[data-focus-visible] {
   outline: none;
   box-shadow: var(--cioos-focus);
 }
@@ -418,7 +457,7 @@
 }
 
 .legendCredits .maplibregl-ctrl-attrib a {
-  color: var(--cioos-primary-700);
+  color: var(--cioos-primary-800);
   text-decoration: underline;
 }
 
@@ -447,7 +486,9 @@
   --legend-grow: 0px;
 
   min-width: 96px;
-  max-width: 136px;
+
+  /* Fits "Days of data" at the 11px floor on two lines. */
+  max-width: 152px;
 }
 
 .legendCompact .legendHeader {
@@ -509,4 +550,44 @@
 .legendModal .legendGroup + .legendGroup {
   margin-top: var(--cioos-space-md);
   padding-top: var(--cioos-space-md);
+}
+
+/* A map tool, so it reads as a button rather than an ⓘ; filled while on. */
+.legendToolButton {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  padding: 3px;
+  border: 1px solid var(--cioos-ink-40);
+  border-radius: var(--cioos-radius);
+  background: transparent;
+  color: var(--cioos-ink-80);
+  cursor: pointer;
+}
+
+.legendToolButton + .legendToolButton {
+  margin-left: 4px;
+}
+
+.legendToolButton:hover:not(:disabled) {
+  color: var(--cioos-ink);
+  background-color: var(--cioos-surface-2);
+}
+
+.legendToolButton.active {
+  border-color: var(--cioos-primary);
+  background-color: var(--cioos-primary);
+  color: var(--cioos-on-primary);
+}
+
+.legendToolButton:focus-visible {
+  outline: none;
+  box-shadow: var(--cioos-focus);
+}
+
+.legendToolButton:disabled {
+  cursor: default;
+  opacity: 0.5;
 }

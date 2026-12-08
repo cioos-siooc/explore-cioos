@@ -1,5 +1,5 @@
 import React from "react";
-import { useParams, Link } from "react-router-dom";
+import { useParams, Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import HarvestLayout from "./HarvestLayout.jsx";
 import { HarvestTableSkeleton } from "./HarvestSkeleton.jsx";
@@ -8,6 +8,7 @@ import HarvestModeBadge from "./HarvestModeBadge.jsx";
 import HarvestRealtimeBadge from "./HarvestRealtimeBadge.jsx";
 import useHarvestFetch from "./useHarvestFetch.js";
 import reasonLabel from "./reasonLabel.js";
+import { isDisabled } from "./HarvestPie.jsx";
 import warningLabel from "./warningLabel.js";
 import { hostname, fmtDt, fmtDurationMs, datasetLink } from "./format.js";
 
@@ -194,7 +195,13 @@ export default function HarvestDataset() {
               </div>
             )}
           {latest.error_message && (
-            <div className="harvest-error-box">{latest.error_message}</div>
+            <div
+              className={
+                isDisabled(latest) ? "harvest-info-box" : "harvest-error-box"
+              }
+            >
+              {latest.error_message}
+            </div>
           )}
           {currentWarnings.length > 0 && (
             <WarningList warnings={currentWarnings} />

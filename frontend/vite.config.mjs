@@ -1,8 +1,10 @@
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
+import optimizeLocales from "@react-aria/optimize-locales-plugin";
 import { visualizer } from "rollup-plugin-visualizer";
 import { sentryVitePlugin } from "@sentry/vite-plugin";
 import { fileURLToPath } from "node:url";
+import { availableParallelism } from "node:os";
 
 // The frontend image builds from the repo root to reach these.
 const harvestDocs = fileURLToPath(
@@ -31,9 +33,17 @@ export default defineConfig(({ mode }) => {
     // Absolute, or on deep routes the SPA fallback serves index.html for the
     // misresolved bundle and the app never boots on reload.
     base: env.BASE_URL || "/",
+    // e2e/in-container.sh shares node_modules; a shared cache would serve the
+    // container's /work paths to the host's dev server.
+    cacheDir: env.VITE_CACHE_DIR || "node_modules/.vite",
     plugins: [
       react(),
       dropPlotlyMaplibreCss,
+      // react-aria bundles UI strings for ~34 locales; the app speaks two.
+      {
+        ...optimizeLocales.vite({ locales: ["en", "fr"] }),
+        enforce: "pre",
+      },
       process.env.ANALYZE &&
         visualizer({ filename: "dist/stats.html", open: true, gzipSize: true }),
       env.SENTRY_AUTH_TOKEN &&
@@ -79,11 +89,22 @@ export default defineConfig(({ mode }) => {
       include: ["src/**/*.test.{js,jsx}"],
       // Parsing CSS is the single biggest cost in a jsdom run.
       css: false,
+      // Coverage-instrumented workers starve each other past ~6 on a many-core
+      // machine: full-app tests overrun their 5 s, and a timed-out body keeps
+      // clicking into the next test's DOM. Plain runs are fine uncapped.
+      ...(process.argv.includes("--coverage") && {
+        maxWorkers: Math.min(6, availableParallelism() - 1),
+      }),
       // maplibre-gl needs WebGL, which jsdom lacks; map behaviour is e2e-tested.
-      alias: {
-        "maplibre-gl": new URL("./src/test/stubs/maplibre.js", import.meta.url)
-          .pathname,
-      },
+      // Anchored: a bare key also rewrites maplibre-gl/dist/*.css, and the
+      // failed transform silently drops Map.jsx from coverage.
+      alias: [
+        {
+          find: /^maplibre-gl$/,
+          replacement: new URL("./src/test/stubs/maplibre.js", import.meta.url)
+            .pathname,
+        },
+      ],
       coverage: {
         provider: "v8",
         reportsDirectory: "./coverage",
@@ -96,11 +117,16 @@ export default defineConfig(({ mode }) => {
       // Only Sentry consumes (then deletes) maps; otherwise they'd ship publicly
       // and cost ~0.8 GB of build memory.
       sourcemap: !!env.SENTRY_AUTH_TOKEN,
-      rollupOptions: {
+      rolldownOptions: {
         output: {
-          manualChunks: {
-            maplibre: ["maplibre-gl"],
-            plotly: ["plotly.js-basic-dist-min"],
+          codeSplitting: {
+            groups: [
+              { name: "maplibre", test: /\/node_modules\/maplibre-gl\// },
+              {
+                name: "plotly",
+                test: /\/node_modules\/plotly\.js-basic-dist-min\//,
+              },
+            ],
           },
         },
       },
