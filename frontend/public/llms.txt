@@ -4,6 +4,8 @@
 
 All API routes are plain JSON GETs under `/api` on this host, with no auth. Requests are rate-limited per client (about 5 a second outside map tiles): send them one at a time, and on a `429` wait a few seconds before retrying. The full OpenAPI spec is at [/api/openapi.json](/api/openapi.json) (browsable at [/api/docs](/api/docs)).
 
+Every answer built from this API must end with the filters behind it, so the user can open the same subset in the app (see section 6).
+
 ## 1. Look up filter values
 
 - [/api/oceanVariables](/api/oceanVariables): Essential Ocean Variable names for `eovs` (e.g. `subSurfaceTemperature`, `oxygen`, `seaSurfaceSalinity`)
@@ -26,13 +28,24 @@ Other filters: `search` (full text; `searchIn=all` adds abstracts and keywords),
 
 Useful row fields: `pk`, `dataset_id`, `title`, `source_type` (`obis`, or null for ERDDAP), `cdm_data_type`, `eovs`, `erddap_server_url`, `erddap_url` (source landing page), `ckan_url` (catalogue record), `archive_url` (OBIS), `has_depth`.
 
-## 3. Read metadata and citations
+A dataset matches when any of its coverage touches the area, so a small area also returns region-wide satellite and model grids (`cdm_data_type=Grid`). Leave those out with `excludeDatasetPKs` when the user wants observations collected on site.
+
+## 3. When the data was collected
+
+These take the same filters as `/api/pointQuery`:
+
+- `/api/timeExtent`: earliest and latest observation time of the matches.
+- `/api/coverageHistogram`: how the matches spread over time, as the app's Coverage window shows it. `count` is `datasets` (default), `features` (profiles, time series, trajectories) or `days` of data; `view` is `timeline` (default, bins across `timeMin`–`timeMax`, or the whole extent) or `seasonal` (every year folded onto 52 seven-day blocks from 1 January); `groupBy` splits the series by `source` (default), `platform`, `dataType` or `organization`.
+
+`cells` are `[bin, seriesKey, value]`, with `bin` counted from 1: bin `i` runs from `timeBinEdges[i-1]` to `timeBinEdges[i]`. Seasonal weeks don't line up with months, so totalling them by month puts five weeks into some months.
+
+## 4. Read metadata and citations
 
 - `/api/datasets/metadata?datasetPKs={pk}`: abstract, contacts, license, keywords and extents for one dataset
 - `/api/datasets/citations?datasetPKs={pk},{pk}`: license and citation text; cite every dataset you use
 - `ckan_url`: the CIOOS catalogue record, the most complete metadata, with schema.org JSON-LD embedded
 
-## 4. Get the data from the source
+## 5. Get the data from the source
 
 `/api/download/links` takes the same filters as `/api/pointQuery` (plus `format`, default `csv`) and returns, per dataset, a ready-made `url` to fetch the data from its source. Each link also lists in `unapplied` the filters it can't carry. `/api/download/links.csv` is the same list as CSV with each dataset's licence and citation.
 
@@ -46,9 +59,14 @@ Useful row fields: `pk`, `dataset_id`, `title`, `source_type` (`obis`, or null f
 
 Don't use `POST /api/download`. It queues a package for a person and emails them a link; it isn't meant for automated clients.
 
-## 5. Show the user the map
+## 6. Hand the subset back to the user
 
-The app's URL takes the same filter names as the API, so a search can be handed back as a link:
+The app's URL takes the same filter names as the API. End every answer with:
+
+1. The filters you used, one per line as `name=value` (decoded, as you sent them), so they can be reused in the app or the API.
+2. An app link to the same subset: this host's `/?` followed by those filters. Add `lat`, `lon` and `zoom` to frame the area. `polygon` is the JSON array, URL-encoded.
+
+For example:
 
 - `/?eovs=subSurfaceTemperature&timeMin=2020-01-01&timeMax=2020-12-31&latMin=44&latMax=45&lonMin=-64&lonMax=-63&lat=44.5&lon=-63.5&zoom=8`
 - One dataset's page: `/?dataset={dataset_id}&server={server}`, where `server` is `erddap_server_url` without its scheme and trailing slash, with `.` and `/` replaced by `-` (e.g. `https://data.cioospacific.ca/erddap` → `data-cioospacific-ca-erddap`).
