@@ -28,7 +28,10 @@ Other filters: `search` (full text; `searchIn=all` adds abstracts and keywords),
 
 Useful row fields: `pk`, `dataset_id`, `title`, `source_type` (`obis`, or null for ERDDAP), `cdm_data_type`, `eovs`, `erddap_server_url`, `erddap_url` (source landing page), `ckan_url` (catalogue record), `archive_url` (OBIS), `has_depth`.
 
-A dataset matches when any of its coverage touches the area, so a small area also returns region-wide satellite and model grids (`cdm_data_type=Grid`). Leave those out with `excludeDatasetPKs` when the user wants observations collected on site.
+When filtering by area (`polygon` or a bounding box), a dataset matches if any of its coverage touches the area, so small areas pick up broad datasets:
+
+- **Grids** (`cdm_data_type=Grid`): satellite and model products covering the whole region. When the user wants observations collected on site, search once, then repeat the search with the grids' `pk`s in `excludeDatasetPKs`.
+- **OBIS** (`source_type=obis`): species occurrences, often from large collections (museums, citizen science, sighting networks) with only a few records in the area. Add `includeObis=false` unless the question is about species or biology.
 
 ## 3. When the data was collected
 
