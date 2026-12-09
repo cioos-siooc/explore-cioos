@@ -43,7 +43,12 @@ class TestEovTaxa:
         assert set(get_eov_taxa()) <= set(eov_to_standard_name)
 
     def test_every_rule_constrains_something(self):
-        fields = {"aphia_ids", "exclude_aphia_ids", "functional_groups"}
+        fields = {
+            "aphia_ids",
+            "exclude_aphia_ids",
+            "functional_groups",
+            "dataset_min_fraction",
+        }
         for eov, rule in get_eov_taxa().items():
             assert set(rule) <= fields, eov
             assert rule.get("aphia_ids") or rule.get("functional_groups"), eov

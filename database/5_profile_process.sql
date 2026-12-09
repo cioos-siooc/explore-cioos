@@ -234,10 +234,14 @@ END;
 $$ LANGUAGE plpgsql;
 
 
--- Rebuild obis_cells.eovs and the OBIS datasets' eovs. A cell holds its
--- dataset's declared (CKAN) EOVs plus every EOV whose cde.eov_taxa rule one of
--- its taxa satisfies; a dataset holds its declared EOVs plus its cells'. Both are recomputed from declared_eovs and the mapping, never from
--- their previous value, so a taxon dropped from the mapping drops out too.
+-- Rebuild obis_cells.eovs and the OBIS datasets' eovs. EOVs with a
+-- cde.eov_taxa rule are record-level: a cell holds one only when one of its
+-- taxa satisfies the rule, whatever the dataset declares, so a fish filter
+-- keeps only cells that recorded fish. The dataset's other declared EOVs
+-- (e.g. temperature from its measurements) apply to all of its cells. A
+-- dataset holds those plus its cells'. Both are recomputed from declared_eovs
+-- and the mapping, never from their previous value, so a taxon dropped from
+-- the mapping drops out too.
 -- Only rows whose value changes are written, which keeps an incremental load
 -- from rewriting every cell. Still a full scan (~3s at 240k cells), so it runs
 -- only where aphia_ids or the lineage can change: obis_process(), the full
@@ -268,13 +272,20 @@ BEGIN
       JOIN aphia_eovs ae USING (aphia_id)
      GROUP BY c.pk
   ),
+  dataset_wide_eovs AS (
+    SELECT d.pk,
+           ARRAY(SELECT e FROM unnest(d.declared_eovs) AS e
+                 EXCEPT SELECT eov FROM cde.eov_taxa) AS eovs
+      FROM cde.datasets d
+     WHERE d.source_type = 'obis'
+  ),
   computed AS (
     SELECT c.pk,
            ARRAY(SELECT DISTINCT e
-                   FROM unnest(coalesce(d.declared_eovs, '{}') || coalesce(ct.eovs, '{}')) AS e
+                   FROM unnest(coalesce(dw.eovs, '{}') || coalesce(ct.eovs, '{}')) AS e
                   ORDER BY e) AS eovs
       FROM cde.obis_cells c
-      LEFT JOIN cde.datasets d ON d.pk = c.dataset_pk
+      LEFT JOIN dataset_wide_eovs dw ON dw.pk = c.dataset_pk
       LEFT JOIN cell_taxon_eovs ct ON ct.pk = c.pk
   )
   UPDATE cde.obis_cells c
@@ -293,7 +304,9 @@ BEGIN
   computed AS (
     SELECT d.pk,
            ARRAY(SELECT DISTINCT e
-                   FROM unnest(coalesce(d.declared_eovs, '{}') || coalesce(dc.eovs, '{}')) AS e
+                   FROM unnest(ARRAY(SELECT e FROM unnest(d.declared_eovs) AS e
+                                     EXCEPT SELECT eov FROM cde.eov_taxa)
+                               || coalesce(dc.eovs, '{}')) AS e
                   ORDER BY e) AS eovs
       FROM cde.datasets d
       LEFT JOIN dataset_cell_eovs dc ON dc.dataset_pk = d.pk

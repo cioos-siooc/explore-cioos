@@ -70,9 +70,9 @@ CREATE TABLE datasets (
     first_eov_column TEXT,
     source_type TEXT DEFAULT 'erddap',
     obis_nodes text[] DEFAULT '{}',
-    -- OBIS only: the EOVs CKAN declares for the dataset, kept apart from
-    -- `eovs` because obis_derive_eovs() rebuilds `eovs` as these plus the EOVs
-    -- derived from the dataset's taxa.
+    -- OBIS only: the dataset's declared EOVs (CKAN, or its converted OBIS
+    -- metadata), kept apart from `eovs` because obis_derive_eovs() rebuilds
+    -- `eovs` from these and the EOVs derived from the dataset's taxa.
     declared_eovs text[],
     -- Croissant file-list hash (set only for file-backed datasets); skip-if-unchanged.
     content_hash TEXT,
@@ -281,8 +281,8 @@ CREATE TABLE obis_cells (
     -- rank-aware filter rolldown (web-api/utils/dbFilter.js) tests overlap on
     -- this small integer set instead of building a 100k+ name array per tile.
     aphia_ids integer[] NOT NULL DEFAULT '{}',
-    -- The dataset's declared EOVs plus those whose cde.eov_taxa contain one
-    -- of aphia_ids. Set by obis_derive_eovs() in 5_profile_process.sql.
+    -- EOVs whose cde.eov_taxa rule one of aphia_ids satisfies, plus the
+    -- dataset's declared EOVs that have no rule. Set by obis_derive_eovs().
     eovs text[] NOT NULL DEFAULT '{}',
     n_records bigint,
     -- Distinct UTC days with at least one dated occurrence in this cell.
