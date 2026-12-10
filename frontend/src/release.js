@@ -1,7 +1,7 @@
 const RELEASES_URL = "https://github.com/cioos-siooc/explore-cioos/releases";
 
-// Production builds are tagged vX.Y.Z; staging is main-<sha> and dev has none.
-export const RELEASE = process.env.SENTRY_RELEASE || "";
+// vX.Y.Z in production, main-<sha> on staging, dev-<sha> in a local build.
+export const RELEASE = process.env.APP_RELEASE || "";
 
 export function releaseNotesUrl(release) {
   return /^v\d+\.\d+\.\d+$/.test(release)

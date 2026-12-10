@@ -5,6 +5,7 @@ import { visualizer } from "rollup-plugin-visualizer";
 import { sentryVitePlugin } from "@sentry/vite-plugin";
 import { fileURLToPath } from "node:url";
 import { availableParallelism } from "node:os";
+import { execSync } from "node:child_process";
 
 // The frontend image builds from the repo root to reach these.
 const harvestDocs = fileURLToPath(
@@ -15,6 +16,16 @@ const harvestDocs = fileURLToPath(
 // traces we never register. Bundled from source, that require becomes a global
 // stylesheet on chunk load, and its `.maplibregl-map { position: relative }`
 // collapses the app's map to zero height.
+// Deploys name the build through SENTRY_RELEASE; a local build has only git.
+function localRelease() {
+  try {
+    const sha = execSync("git rev-parse --short HEAD", { stdio: "pipe" });
+    return `dev-${sha.toString().trim()}`;
+  } catch {
+    return "";
+  }
+}
+
 const dropPlotlyMaplibreCss = {
   name: "drop-plotly-maplibre-css",
   enforce: "pre",
@@ -65,6 +76,9 @@ export default defineConfig(({ mode }) => {
       ),
       "process.env.ENVIRONMENT": JSON.stringify(env.ENVIRONMENT),
       "process.env.SENTRY_RELEASE": JSON.stringify(env.SENTRY_RELEASE),
+      "process.env.APP_RELEASE": JSON.stringify(
+        env.SENTRY_RELEASE || localRelease(),
+      ),
     },
     server: {
       port: 8000,
