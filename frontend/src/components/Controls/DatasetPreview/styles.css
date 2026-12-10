@@ -405,3 +405,56 @@
     white-space: nowrap;
   }
 }
+
+.tableAndPlotGridContainer .erddapGraphPopover {
+  flex: 0 0 auto;
+}
+
+.erddapGraphPopover .dropdown-toggle::after {
+  content: none;
+}
+
+.erddapGraphMenu {
+  width: min(320px, calc(100vw - 32px));
+}
+
+.erddapGraphMenu .dropdownDialog {
+  max-height: min(60vh, 420px);
+  padding: var(--cioos-space-sm) var(--cioos-space-md);
+}
+
+.erddapGraphHeading {
+  margin: 0 0 4px;
+  font-size: var(--cioos-font-size-sm);
+  font-weight: 600;
+  color: var(--cioos-ink);
+}
+
+.erddapGraphHelp {
+  margin: 0 0 var(--cioos-space-sm);
+  font-size: var(--cioos-font-size-xs);
+  color: var(--cioos-ink-80);
+}
+
+.erddapGraphList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.erddapGraphLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--cioos-font-size-xs);
+  font-weight: 600;
+  color: var(--cioos-primary-800);
+}
+
+.erddapGraphLink:focus-visible {
+  outline: none;
+  box-shadow: var(--cioos-focus);
+}

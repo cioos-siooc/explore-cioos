@@ -70,12 +70,19 @@ const DATASET = {
 // A record holding many profiles.
 const STATION = { ...DATASET, cdm_data_type: "TimeSeriesProfile" };
 
-function open(url = "/", dataset = DATASET, table = TABLE, sample) {
+function open(
+  url = "/",
+  dataset = DATASET,
+  table = TABLE,
+  sample,
+  previewQuery,
+) {
   const user = userEvent.setup({ delay: null });
   renderWithProviders(
     <DatasetPreview
       datasetPreview={{ table, sample }}
       previewError={null}
+      previewQuery={previewQuery}
       inspectDataset={dataset}
       inspectRecordID="record-1"
       setInspectRecordID={vi.fn()}
@@ -445,6 +452,59 @@ describe("DatasetPreviewPlot", () => {
     expect(traceCount()).toBe(2);
     expect(rowCaptioned("X axis")).toHaveTextContent("temperature");
     expect(rowCaptioned("X axis")).toHaveTextContent("salinity");
+  });
+
+  it("links the plot to ERDDAP's Make A Graph from the header", async () => {
+    const user = open(
+      "/",
+      DATASET,
+      TABLE,
+      undefined,
+      "https://erddap.example/erddap/tabledap/d1.json?&p=~%22r%22",
+    );
+    await plotted();
+    await user.click(
+      screen.getByRole("button", { name: "Open this plot in ERDDAP" }),
+    );
+    const list = await screen.findByRole("list", { name: "Open in ERDDAP" });
+    expect(
+      within(list).getByRole("link", { name: "This plot" }),
+    ).toHaveAttribute(
+      "href",
+      "https://erddap.example/erddap/tabledap/d1.graph?temperature,depth" +
+        "&p=~%22r%22&.draw=linesAndMarkers&.yRange=%7C%7Cfalse%7C",
+    );
+  });
+
+  it("lists one ERDDAP link per panel, named by its variable", async () => {
+    const user = open(
+      "/?pvars=temperature,salinity",
+      DATASET,
+      TABLE,
+      undefined,
+      "https://erddap.example/erddap/tabledap/d1.json?&p=~%22r%22",
+    );
+    await waitFor(() => expect(traceCount()).toBe(2));
+    await user.click(
+      screen.getByRole("button", { name: "Open this plot in ERDDAP" }),
+    );
+    const list = await screen.findByRole("list", { name: "Open in ERDDAP" });
+    const links = within(list).getAllByRole("link");
+    expect(links.map((link) => link.textContent)).toEqual([
+      "temperature",
+      "salinity",
+    ]);
+    expect(links[1].getAttribute("href")).toContain(
+      "/tabledap/d1.graph?salinity,depth&",
+    );
+  });
+
+  it("offers no ERDDAP graph without the request the rows came from", async () => {
+    open();
+    await plotted();
+    expect(
+      screen.queryByRole("button", { name: "Open this plot in ERDDAP" }),
+    ).not.toBeInTheDocument();
   });
 
   it("repeats every panel once per colour column, each with its own legend", async () => {
