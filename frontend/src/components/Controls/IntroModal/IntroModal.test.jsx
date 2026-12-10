@@ -13,6 +13,14 @@ import IntroModal from "./IntroModal.jsx";
 // outside a real Sentry init — mock it out so the button renders inert.
 vi.mock("@sentry/react", () => ({ getFeedback: () => undefined }));
 
+const release = vi.hoisted(() => ({ value: "" }));
+vi.mock("../../../release.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  get RELEASE() {
+    return release.value;
+  },
+}));
+
 function Harness({ setShowModal = () => {} }) {
   const { showSelectionHelpModal, showCoverageModal } = useUI();
   const { bathymetryVisible } = useMapState();
@@ -37,6 +45,7 @@ const renderIntro = (props) =>
 describe("IntroModal", () => {
   beforeEach(() => {
     installMockFetch();
+    release.value = "";
   });
 
   it("renders nothing (Modal unmounts its body) when show is false", () => {
@@ -189,5 +198,24 @@ describe("IntroModal", () => {
     const { user } = renderIntro({ setShowModal });
     await user.click(screen.getByRole("button", { name: /^close/i }));
     expect(setShowModal).toHaveBeenCalledWith(false);
+  });
+
+  it("names the deployed release and links to its notes", () => {
+    release.value = "v2.2.0";
+    renderIntro();
+    expect(screen.getByText(/Version v2\.2\.0/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Release notes" })).toHaveAttribute(
+      "href",
+      "https://github.com/cioos-siooc/explore-cioos/releases/tag/v2.2.0",
+    );
+  });
+
+  it("links an unversioned build to the release history", () => {
+    renderIntro();
+    expect(screen.queryByText(/^Version/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Release notes" })).toHaveAttribute(
+      "href",
+      "https://github.com/cioos-siooc/explore-cioos/releases",
+    );
   });
 });
