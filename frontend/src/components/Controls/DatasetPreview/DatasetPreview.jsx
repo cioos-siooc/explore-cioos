@@ -17,6 +17,7 @@ import useMediaQuery, {
   PREVIEW_COMPACT_QUERY,
 } from "../../../state/ui/useMediaQuery.js";
 
+import ErddapGraphLinks from "./ErddapGraphLinks.jsx";
 import PreviewBody from "./PreviewBody.jsx";
 import PreviewPlotProvider from "./PreviewPlotProvider.jsx";
 import PreviewWindowPager from "./PreviewWindowPager.jsx";
@@ -24,6 +25,8 @@ import usePreviewPlotParams from "./usePreviewPlotParams.js";
 import usePreviewProfiles from "./usePreviewProfiles.js";
 import { previewSampleFor, previewWindowFor } from "./previewSample.js";
 import { PANE_DEFAULT_PX } from "./previewPaneLayout.js";
+import { erddapGraphsFor } from "./previewErddapGraph.js";
+import { localizedErddapUrl } from "../../../downloadLinks.js";
 import { DEFAULT_ROW_LIMIT } from "../../../state/selection/previewParams.js";
 import "./styles.css";
 
@@ -146,6 +149,49 @@ export default function DatasetPreview({
     setCustomLabels(NO_CUSTOM_LABELS);
   }
 
+  const {
+    xAxisColumns,
+    yAxisColumns,
+    panels,
+    colorColumns,
+    colorBySelf,
+    plotType,
+    reversedYAxes,
+    scalesInUse,
+  } = plotParams;
+  const erddapGraphs = useMemo(
+    () =>
+      erddapGraphsFor({
+        previewQuery,
+        columnNames: datasetPreview?.table?.columnNames || [],
+        xColumns: xAxisColumns,
+        yColumns: yAxisColumns,
+        panels,
+        colorColumns,
+        selfColor: colorBySelf,
+        plotType,
+        reversedYAxes,
+        scales: scalesInUse,
+      }).map((graph) => ({
+        ...graph,
+        url: localizedErddapUrl(inspectDataset, graph.url, i18n.language),
+      })),
+    [
+      inspectDataset,
+      previewQuery,
+      datasetPreview,
+      xAxisColumns,
+      yAxisColumns,
+      panels,
+      colorColumns,
+      colorBySelf,
+      plotType,
+      reversedYAxes,
+      scalesInUse,
+      i18n.language,
+    ],
+  );
+
   // Memoised: a fresh value would re-render every consumer, the plot included,
   // on each render of this modal.
   const plotValue = useMemo(
@@ -156,6 +202,7 @@ export default function DatasetPreview({
       profiles,
       drawnProfileCount: sample?.profileCount ?? null,
       previewWindow,
+      erddapGraphs,
       customLabels,
       setCustomLabels,
       paneWidth,
@@ -173,6 +220,7 @@ export default function DatasetPreview({
       profiles,
       sample,
       previewWindow,
+      erddapGraphs,
       customLabels,
       paneWidth,
       paneCollapsed,
@@ -273,6 +321,9 @@ export default function DatasetPreview({
               )}
             </h2>
 
+            {dataIsReady && !mobile && selectedVis === "plot" && (
+              <ErddapGraphLinks />
+            )}
             {dataIsReady && !mobile && (
               // The URL mirrors the whole app state, so it is the share link.
               // A phone shares the page from its browser's own menu.
