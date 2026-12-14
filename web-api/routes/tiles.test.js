@@ -285,11 +285,12 @@ test("GET /tiles/tracks/:z/:x/:y.mvt carries every dataset column the shared fil
 // /tiles/datasets must aggregate the same rows the tile did, one grouping
 // level finer.
 
-test("GET /tiles/datasets groups the tile's own rows by dataset", async () => {
+test("POST /tiles/datasets groups the tile's own rows by dataset", async () => {
   db.queueRaw([{ pk: 111, count: 1115 }]);
   const res = await agent
-    .get("/tiles/datasets")
-    .query({ z: 6, metric: "days", hexes: "970" });
+    .post("/tiles/datasets")
+    .query({ z: 6, metric: "days" })
+    .send({ hexes: [970] });
 
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, [{ pk: 111, count: 1115 }]);
@@ -304,11 +305,12 @@ test("GET /tiles/datasets groups the tile's own rows by dataset", async () => {
   assert.doesNotMatch(sql, /GROUPING SETS/);
 });
 
-test("GET /tiles/datasets at point zoom buckets on the point, not a hex", async () => {
+test("POST /tiles/datasets at point zoom buckets on the point, not a hex", async () => {
   db.queueRaw([]);
   await agent
-    .get("/tiles/datasets")
-    .query({ z: 10, metric: "days", points: "42" });
+    .post("/tiles/datasets")
+    .query({ z: 10, metric: "days" })
+    .send({ points: [42] });
 
   const sql = db.queries[0];
   assert.match(sql, /point_pk = ANY\(/);
@@ -318,11 +320,25 @@ test("GET /tiles/datasets at point zoom buckets on the point, not a hex", async 
   assert.doesNotMatch(sql, /FROM cde\.obis_cells/);
 });
 
-test("GET /tiles/datasets source=cells asks the coverage layer's sources", async () => {
+test("POST /tiles/datasets takes a dense coverage cell's every marker", async () => {
+  db.queueRaw([]);
+  // Past what the old query-string form allowed (2000 chars).
+  const points = Array.from({ length: 3000 }, (_, i) => 10000 + i);
+  const res = await agent
+    .post("/tiles/datasets")
+    .query({ z: 9, metric: "days" })
+    .send({ points });
+
+  assert.equal(res.status, 200);
+  assert.equal(db.queries.length, 1);
+});
+
+test("POST /tiles/datasets source=cells asks the coverage layer's sources", async () => {
   db.queueRaw([]);
   await agent
-    .get("/tiles/datasets")
-    .query({ z: 10, metric: "days", hexes: "970", source: "cells" });
+    .post("/tiles/datasets")
+    .query({ z: 10, metric: "days", source: "cells" })
+    .send({ hexes: [970] });
 
   const sql = db.queries[0];
   // /tiles/cells never reads profiles, and stays on hexes at any zoom.
@@ -330,28 +346,39 @@ test("GET /tiles/datasets source=cells asks the coverage layer's sources", async
   assert.match(sql, /FROM cde\.trajectory_hexes/);
 });
 
-test("GET /tiles/datasets honours the layer switches the tile was drawn with", async () => {
+test("POST /tiles/datasets honours the layer switches the tile was drawn with", async () => {
   db.queueRaw([]);
-  await agent.get("/tiles/datasets").query({
-    z: 6,
-    metric: "days",
-    hexes: "970",
-    includeTrajectory: "false",
-  });
+  await agent
+    .post("/tiles/datasets")
+    .query({ z: 6, metric: "days", includeTrajectory: "false" })
+    .send({ hexes: [970] });
 
   assert.doesNotMatch(db.queries[0], /FROM cde\.trajectory_hexes/);
 });
 
-test("GET /tiles/datasets requires buckets and rejects junk in the pk lists", async () => {
-  const noBuckets = await agent.get("/tiles/datasets").query({ z: 6 });
+test("POST /tiles/datasets requires buckets and rejects junk in the pk lists", async () => {
+  const noBuckets = await agent.post("/tiles/datasets").query({ z: 6 });
   assert.equal(noBuckets.status, 400);
 
   const junk = await agent
-    .get("/tiles/datasets")
-    .query({ z: 6, hexes: "970; DROP TABLE cde.datasets" });
+    .post("/tiles/datasets")
+    .query({ z: 6 })
+    .send({ hexes: ["970; DROP TABLE cde.datasets"] });
   assert.equal(junk.status, 400);
 
-  const noZoom = await agent.get("/tiles/datasets").query({ hexes: "970" });
+  const notAList = await agent
+    .post("/tiles/datasets")
+    .query({ z: 6 })
+    .send({ hexes: "970" });
+  assert.equal(notAList.status, 400);
+
+  const tooMany = await agent
+    .post("/tiles/datasets")
+    .query({ z: 6 })
+    .send({ hexes: Array.from({ length: 10001 }, (_, i) => i) });
+  assert.equal(tooMany.status, 400);
+
+  const noZoom = await agent.post("/tiles/datasets").send({ hexes: [970] });
   assert.equal(noZoom.status, 400);
 
   assert.equal(db.queries.length, 0);
