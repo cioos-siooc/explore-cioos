@@ -13,6 +13,21 @@
 
   <script defer data-domain="explore.cioos.ca,all.cioos.ca"
     src="https://plausible.cioos.ca/js/script.hash.outbound-links.js"></script>
+
+  <script>
+    var _paq = window._paq = window._paq || [];
+    // Cookieless: the privacy notice promises no cookies, so no consent banner.
+    _paq.push(['disableCookies']);
+    _paq.push(['trackPageView']);
+    _paq.push(['enableLinkTracking']);
+    (function () {
+      var u = "//matomo.cioos.ca/";
+      _paq.push(['setTrackerUrl', u + 'matomo.php']);
+      _paq.push(['setSiteId', '2']);
+      var d = document, g = d.createElement('script'), s = d.getElementsByTagName('script')[0];
+      g.async = true; g.src = u + 'matomo.js'; s.parentNode.insertBefore(g, s);
+    })();
+  </script>
 </head>
 
 <body>
