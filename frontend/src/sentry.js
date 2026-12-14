@@ -22,6 +22,9 @@ Sentry.init({
   // address reaches Sentry (US-hosted).
   sendDefaultPii: false,
   release: process.env.SENTRY_RELEASE,
+  // A browser without WebGL2 gets MapUnavailable's explanation; nothing here
+  // can fix it.
+  ignoreErrors: ["GPUInitializationError"],
   integrations: [
     Sentry.reactRouterBrowserTracingIntegration({
       useEffect,
