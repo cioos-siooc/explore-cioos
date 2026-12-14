@@ -101,6 +101,8 @@
   "downloadLinkLifetime_one": "The emailed link works for {{count}} day, then the file is deleted.",
   "downloadLinkLifetime_other": "The emailed link works for {{count}} days, then the file is deleted.",
   "privacyLinkText": "Privacy",
+  "introVersion": "Version {{version}}",
+  "introReleaseNotes": "Release notes",
   "privacyModalTitle": "Privacy",
   "privacyModalSubtitle": "What this site keeps, what leaves your browser, and why.",
   "privacy_device_title": "Saved in your browser, not by us",

@@ -101,6 +101,8 @@
   "downloadLinkLifetime_one": "Le lien envoyé par courriel reste valide {{count}} jour, puis le fichier est supprimé.",
   "downloadLinkLifetime_other": "Le lien envoyé par courriel reste valide {{count}} jours, puis le fichier est supprimé.",
   "privacyLinkText": "Confidentialité",
+  "introVersion": "Version {{version}}",
+  "introReleaseNotes": "Notes de version",
   "privacyModalTitle": "Confidentialité",
   "privacyModalSubtitle": "Ce que ce site conserve, ce qui quitte votre navigateur, et pourquoi.",
   "privacy_device_title": "Conservé dans votre navigateur, pas chez nous",
