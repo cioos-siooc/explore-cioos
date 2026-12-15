@@ -915,6 +915,7 @@
   "activityStatusHeading": "Chargement",
   "activityLayerObservations": "Hexagones et points",
   "activityLayerTracks": "Lignes de trajectoire",
+  "activityLayerBasemap": "Tuiles du fond de carte",
   "activityLayerBathymetry": "Profondeur du fond marin",
   "activityLayerImagery": "Imagerie satellitaire",
   "activityLayerGriddap": "Couverture des données maillées",

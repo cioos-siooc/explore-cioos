@@ -240,6 +240,16 @@ describe("MapContainer", () => {
     expect(screen.queryByTestId("map-loading-spinner")).toBeNull();
   });
 
+  it("hands a slow first load to the map indicator without marking the map ready", async () => {
+    await renderReady();
+    act(() => latestMapProps.setLoadingLayers(["basemap", "observations"]));
+    await waitFor(() => expect(latestMapState.firstPaintPending).toBe(false), {
+      timeout: 2500,
+    });
+    expect(latestMapState.mapLoaded).toBe(false);
+    expect(screen.getByTestId("map-loading-spinner")).toBeInTheDocument();
+  });
+
   it("leaves the first load to the splash", async () => {
     await renderReady();
     act(() => latestMapProps.setLoadingLayers(["observations"]));

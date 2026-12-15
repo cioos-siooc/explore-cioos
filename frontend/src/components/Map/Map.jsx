@@ -371,6 +371,7 @@ const BASEMAP_SOURCE_IDS = ["bathymetry", "imagery", "ofm"];
 const WATCHED_MAP_LAYERS = [
   { id: "observations", sources: HEX_SOURCE_IDS },
   { id: "tracks", sources: ["tracks", "selected-track"] },
+  { id: "basemap", sources: ["ofm"] },
   { id: "bathymetry", sources: ["bathymetry", "nonna"] },
   { id: "imagery", sources: ["imagery"] },
   { id: "griddap", sources: ["griddap-coverage"] },
@@ -3735,12 +3736,21 @@ export default function CreateMap({
     // 'data'/'dataloading' fire per tile for every source, so each is routed to
     // its owning layer. 'idle' is the backstop, including sources dropped past
     // a layer's minzoom rather than loaded.
+    const dirtyLayers = new Set();
+    let frame;
+    const flush = () => {
+      frame = undefined;
+      dirtyLayers.forEach(sync);
+      dirtyLayers.clear();
+    };
     const onSourceEvent = (e) => {
       if (e.dataType !== "source") return;
       const layer = WATCHED_MAP_LAYERS.find((l) =>
         l.sources.includes(e.sourceId),
       );
-      if (layer) sync(layer);
+      if (!layer) return;
+      dirtyLayers.add(layer);
+      frame ??= requestAnimationFrame(flush);
     };
     map.current.on("dataloading", onSourceEvent);
     map.current.on("data", onSourceEvent);
@@ -3751,6 +3761,7 @@ export default function CreateMap({
         clearTimeout(state.announceTimer);
         clearTimeout(state.settleTimer);
       });
+      cancelAnimationFrame(frame);
       map.current.off("dataloading", onSourceEvent);
       map.current.off("data", onSourceEvent);
       map.current.off("idle", syncAll);

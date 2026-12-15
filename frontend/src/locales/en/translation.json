@@ -914,6 +914,7 @@
   "activityStatusHeading": "Loading",
   "activityLayerObservations": "Hexagons & points",
   "activityLayerTracks": "Track lines",
+  "activityLayerBasemap": "Base map tiles",
   "activityLayerBathymetry": "Seafloor depth",
   "activityLayerImagery": "Satellite imagery",
   "activityLayerGriddap": "Gridded data coverage",
