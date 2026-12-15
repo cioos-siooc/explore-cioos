@@ -1,6 +1,7 @@
 const express = require("express");
 
 const router = express.Router();
+const queryOnce = require("../utils/singleFlight")();
 const { getShapeQuery, getDatasetPksInShape } = require("../utils/shapeQuery");
 const { pipeline } = require("../utils/routePipeline");
 
@@ -51,7 +52,11 @@ const { pipeline } = require("../utils/routePipeline");
  *                 type: object
  */
 router.get("/", ...pipeline(), async (req, res) => {
-  res.send(await getShapeQuery(req.query, false, false));
+  res.send(
+    await queryOnce(req.originalUrl, () =>
+      getShapeQuery(req.query, false, false),
+    ),
+  );
 });
 
 /**
@@ -76,6 +81,8 @@ router.get("/", ...pipeline(), async (req, res) => {
  *               items: { type: integer }
  */
 router.get("/inView", ...pipeline(), async (req, res) => {
-  res.send(await getDatasetPksInShape(req.query));
+  res.send(
+    await queryOnce(req.originalUrl, () => getDatasetPksInShape(req.query)),
+  );
 });
 module.exports = router;
