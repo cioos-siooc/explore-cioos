@@ -1,3 +1,4 @@
+const singleFlight = require("./singleFlight");
 const { RESP_TYPES } = require("redis");
 const { ensureConnected, markDown, withTimeout } = require("./redis");
 
@@ -85,18 +86,18 @@ function createTileCache(namespace, { l1Max, redisTtlS }) {
     }
   }
 
+  const loadOnce = singleFlight();
   return {
-    async get(key) {
+    async getOrLoad(key, load) {
       const cached = l1Get(key);
       if (cached) return cached;
-      const fromRedis = await redisGet(key);
-      if (fromRedis) l1Set(key, fromRedis);
-      return fromRedis;
-    },
-    set(key, body) {
-      l1Set(key, body);
-      // Not awaited: a slow redis must not hold up the response.
-      redisSet(key, body);
+      return loadOnce(key, async () => {
+        const fromRedis = await redisGet(key);
+        const body = fromRedis ?? (await load());
+        l1Set(key, body);
+        if (!fromRedis) redisSet(key, body);
+        return body;
+      });
     },
   };
 }

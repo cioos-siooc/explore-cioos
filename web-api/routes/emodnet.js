@@ -79,22 +79,18 @@ router.get(
   async (req, res) => {
     const key = `${Number(req.params.z)}/${Number(req.params.x)}/${Number(req.params.y)}`;
 
-    const cached = await tileCache.get(key);
-    if (cached) {
-      return sendTile(res, cached, "image/webp", BROWSER_MAX_AGE_S);
-    }
-
     try {
-      const upstream = await axios.get(`${EMODNET_TILES}/${key}.png`, {
-        responseType: "arraybuffer",
-        timeout: UPSTREAM_TIMEOUT_MS,
+      const body = await tileCache.getOrLoad(key, async () => {
+        const upstream = await axios.get(`${EMODNET_TILES}/${key}.png`, {
+          responseType: "arraybuffer",
+          timeout: UPSTREAM_TIMEOUT_MS,
+        });
+        // The source is fully opaque, so the alpha channel is dead weight.
+        return sharp(Buffer.from(upstream.data))
+          .removeAlpha()
+          .webp({ quality: WEBP_QUALITY })
+          .toBuffer();
       });
-      // The source is fully opaque, so the alpha channel is dead weight.
-      const body = await sharp(Buffer.from(upstream.data))
-        .removeAlpha()
-        .webp({ quality: WEBP_QUALITY })
-        .toBuffer();
-      tileCache.set(key, body);
       return sendTile(res, body, "image/webp", BROWSER_MAX_AGE_S);
     } catch (e) {
       console.error(

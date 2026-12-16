@@ -84,7 +84,14 @@ function MapViewProvider({ rangeLevels, coverageRangeLevels, children }) {
   // stays as the backstop for a load that never reports a first paint.
   const reportFirstPaint = useCallback(() => setMapLoaded(true), []);
 
-  const firstPaintPending = loading && !mapLoaded;
+  const [splashExpired, setSplashExpired] = useState(false);
+  const firstPaintPending = loading && !mapLoaded && !splashExpired;
+  useEffect(() => {
+    if (!firstPaintPending) return;
+    const timer = setTimeout(() => setSplashExpired(true), 1500);
+    return () => clearTimeout(timer);
+  }, [firstPaintPending]);
+
   // Layer ids from Map.jsx's WATCHED_MAP_LAYERS currently fetching tiles, so
   // the activity badge can name what is on the wire.
   const [loadingLayers, setLoadingLayers] = useState([]);

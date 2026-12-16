@@ -38,13 +38,42 @@ describe("SelectionProvider", () => {
     installMockFetch();
   });
 
-  it("fetches /pointQuery once the catalog is loaded, translating titles", async () => {
+  it("translates titles returned by /pointQuery", async () => {
     await renderLoaded();
     expect(latest.pointsData).toHaveLength(pointQueryFixture.length);
     const row = latest.pointsData.find(
       (p) => p.dataset_id === pointQueryFixture[0].dataset_id,
     );
     expect(row.title).toBe(pointQueryFixture[0].title_translated.en);
+  });
+
+  it.each(["/", "/?lat=63&lon=-95&zoom=3&lang=en"])(
+    "returns results while the catalog is still pending for %s",
+    async (url) => {
+      const catalog = Promise.withResolvers();
+      const realFetch = globalThis.fetch;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input, init) => {
+          if (input.endsWith("/datasets")) await catalog.promise;
+          return realFetch(input, init);
+        }),
+      );
+      await renderLoaded({ url });
+      expect(latestFilters.catalogLoaded).toBe(false);
+      expect(latest.pointsData).toHaveLength(pointQueryFixture.length);
+      catalog.resolve();
+      await waitFor(() => expect(latestFilters.catalogLoaded).toBe(true));
+    },
+  );
+
+  it("skips the unfiltered request when a link selects an ocean variable", async () => {
+    await renderLoaded({ url: "/?eovs=oxygen" });
+    const calls = globalThis.fetch.mock.calls.filter(([url]) =>
+      new URL(url).pathname.endsWith("/pointQuery"),
+    );
+    expect(calls).toHaveLength(1);
+    expect(new URL(calls[0][0]).searchParams.get("eovs")).toBe("oxygen");
   });
 
   it("fetches /pointQuery once on a cold load, though the debounced filters renew the query", async () => {

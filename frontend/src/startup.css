@@ -1,0 +1,22 @@
+@import url("@fontsource/montserrat/400.css");
+@import url("./components/theme.css");
+@import url("./components/ui/cioosLogoStyles.css");
+@import url("./components/ui/spinnerStyles.css");
+@import url("./components/ui/activityListStyles.css");
+@import url("./components/Controls/Loading/styles.css");
+
+@font-face {
+  font-family: Quicksand;
+  font-weight: 300;
+  font-display: block;
+  src: url("@fontsource/quicksand/files/quicksand-latin-300-normal.woff2")
+    format("woff2");
+}
+
+@font-face {
+  font-family: Quicksand;
+  font-weight: 600;
+  font-display: block;
+  src: url("@fontsource/quicksand/files/quicksand-latin-600-normal.woff2")
+    format("woff2");
+}

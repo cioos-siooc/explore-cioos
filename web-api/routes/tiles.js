@@ -2,6 +2,7 @@ require("dotenv").config({ quiet: true });
 const express = require("express");
 
 const router = express.Router();
+const queryOnce = require("../utils/singleFlight")();
 const db = require("../db");
 const createDBFilter = require("../utils/dbFilter");
 const { body, check } = require("express-validator");
@@ -309,15 +310,17 @@ router.get(
     SELECT ST_AsMVT(mvtgeom.*, 'internal-layer-name', 4096, 'geom') AS st_asmvt from mvtgeom;
   `;
 
-    const tileRaw = await db.raw(SQL, {
-      filters: filters.shared,
-      obisFilters: filters.obisOnly,
-      profileFilters: filters.profileOnly,
-      zoomPKColumn,
-      z,
-      x,
-      y,
-    });
+    const tileRaw = await queryOnce(req.originalUrl, () =>
+      db.raw(SQL, {
+        filters: filters.shared,
+        obisFilters: filters.obisOnly,
+        profileFilters: filters.profileOnly,
+        zoomPKColumn,
+        z,
+        x,
+        y,
+      }),
+    );
 
     res.setHeader("Content-Type", "application/x-protobuf");
     res.status(200).send(tileRaw.rows[0].st_asmvt);
@@ -441,14 +444,16 @@ router.get(
     SELECT ST_AsMVT(mvtgeom.*, 'coverage-hexes-layer', 4096, 'geom') AS st_asmvt from mvtgeom;
   `;
 
-    const tileRaw = await db.raw(SQL, {
-      filters: filters.shared,
-      obisFilters: filters.obisOnly,
-      zoomPKColumn,
-      z,
-      x,
-      y,
-    });
+    const tileRaw = await queryOnce(req.originalUrl, () =>
+      db.raw(SQL, {
+        filters: filters.shared,
+        obisFilters: filters.obisOnly,
+        zoomPKColumn,
+        z,
+        x,
+        y,
+      }),
+    );
 
     res.setHeader("Content-Type", "application/x-protobuf");
     res.status(200).send(tileRaw.rows[0].st_asmvt);
@@ -584,14 +589,16 @@ router.post(
   GROUP BY d.pk_url
   ORDER BY count DESC`;
 
-    const { rows } = await db.raw(SQL, {
-      filters: filters.shared,
-      obisFilters: filters.obisOnly,
-      profileFilters: filters.profileOnly,
-      zoomPKColumn,
-      hexPks,
-      pointPks,
-    });
+    const { rows } = await queryOnce(req.originalUrl, () =>
+      db.raw(SQL, {
+        filters: filters.shared,
+        obisFilters: filters.obisOnly,
+        profileFilters: filters.profileOnly,
+        zoomPKColumn,
+        hexPks,
+        pointPks,
+      }),
+    );
 
     return res
       .status(200)
@@ -813,15 +820,17 @@ router.get(
         AS st_asmvt;
   `;
 
-    const tileRaw = await db.raw(SQL, {
-      filters: filters.shared,
-      timeMin,
-      timeMax,
-      maxTracksPerTile: TRACKS_MAX_PER_TILE,
-      z,
-      x,
-      y,
-    });
+    const tileRaw = await queryOnce(req.originalUrl, () =>
+      db.raw(SQL, {
+        filters: filters.shared,
+        timeMin,
+        timeMax,
+        maxTracksPerTile: TRACKS_MAX_PER_TILE,
+        z,
+        x,
+        y,
+      }),
+    );
 
     res.setHeader("Content-Type", "application/x-protobuf");
     res.status(200).send(tileRaw.rows[0].st_asmvt);
