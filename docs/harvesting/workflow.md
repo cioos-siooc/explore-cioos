@@ -125,9 +125,7 @@ attempt, shown on its dashboard page and counted per code on its server's page.
 They are not sent to Sentry. A hash-`UNCHANGED` attempt carries none, so the
 dashboard shows the warnings of the dataset's last `success` attempt, which
 describes the data still stored. The dataset page also shows warnings from
-the latest failed or skipped attempt. For ERDDAP errors or server diagnostics,
-the email link opens a draft with the dataset, attempt time and dashboard
-link. Choose the manager as recipient and review the draft before sending.
+the latest failed or skipped attempt.
 
 | Code | Meaning |
 | --- | --- |

@@ -720,8 +720,6 @@
   "harvest.warning.ERDDAP_TIMEOUT": "ERDDAP request timed out",
   "harvest.warning.ERDDAP_VERSION": "ERDDAP predates version 2.28",
   "harvest.warning.EXPLORER_RESPONSE_LIMIT": "Explore reached its 200 MB limit",
-  "harvest.dataset.draftEmail": "Draft email to ERDDAP manager",
-  "harvest.dataset.reportSubject": "CIOOS harvest report",
   "harvest.warning.DAY_COUNT_FALLBACK": "Day count estimated from time span",
   "harvest.warning.RECORD_COUNT_ESTIMATED": "Record count estimated",
   "harvest.warning.DEPTH_RANGE_UNAVAILABLE": "Depth range unavailable",
