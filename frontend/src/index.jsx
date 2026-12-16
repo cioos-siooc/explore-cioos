@@ -1,5 +1,6 @@
 // Imported first: Sentry.init must run before the rest of the app is evaluated.
 import { SentryRoutes } from "./sentry.js";
+import "./analytics.js";
 import React, { Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import i18n from "i18next";

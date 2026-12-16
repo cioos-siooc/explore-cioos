@@ -63,7 +63,9 @@ if (!process.env.DB_USER) require("dotenv").config({ quiet: true });
       if (!origin) return callback(null, true);
       if (allowed.includes(origin)) return callback(null, true);
       console.warn("CORS blocked origin", origin);
-      return callback(new Error("Not allowed by CORS"));
+      // No CORS headers is the refusal; the browser enforces it. An Error
+      // here would 500 the request and report a stranger's origin as a bug.
+      return callback(null, false);
     },
     credentials: true,
   };
