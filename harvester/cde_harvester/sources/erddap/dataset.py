@@ -18,6 +18,7 @@ from cde_harvester.sources.erddap.platform_vocab import (
     platform_category,
     platforms_nerc_ioos,
 )
+from cde_harvester.sources.erddap.windows import feature_inventory, grouped_query
 from cde_harvester.utils import (
     eov_standard_name,
     eov_to_standard_name,
@@ -165,7 +166,7 @@ class Dataset:
             f'&orderByMinMax("{",".join(vars)}")'
         )
 
-        df = self.dataset_tabledap_query(url)
+        df = grouped_query(self, url, vars[:-1], vars[-1])
 
         if df.empty:
             return df
@@ -259,7 +260,7 @@ class Dataset:
                 v for v in ("latitude", "longitude")
                 if v in subset_variables and v not in profile_variable_list
             ]
-        profile_ids = self.dataset_tabledap_query(f"{','.join(identity)}&distinct()")
+        profile_ids = feature_inventory(self, identity, profile_variable_list)
 
         if profile_ids.empty and "time" not in profile_variable_list:
             # ERDDAP drops rows whose requested columns are ALL missing, so a
@@ -316,7 +317,10 @@ class Dataset:
         url = ",".join(vars) + f'&orderByCount("{",".join(groupby)}")' + time_query
 
         try:
-            df_count = self.dataset_tabledap_query(url)
+            df_count = (
+                self.dataset_tabledap_query(url) if skip_full_count
+                else grouped_query(self, url, groupby, "sum")
+            )
         except HTTPError as e:
             response = e.response
 

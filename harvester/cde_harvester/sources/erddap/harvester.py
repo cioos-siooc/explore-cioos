@@ -14,6 +14,7 @@ from requests.exceptions import HTTPError
 
 from cde_harvester.core.errors import (
     CDM_DATA_TYPE_UNSUPPORTED,
+    HASH_CROISSANT_UNSUPPORTED,
     HTTP_ERROR,
     NO_PROFILES_FOUND,
     ON_SKIP_LIST,
@@ -23,7 +24,11 @@ from cde_harvester.core.errors import (
     DatasetDataError,
 )
 from cde_harvester.core.frame_spill import SpillSet
-from cde_harvester.core.harvest_warnings import FEATURES_HIDDEN, TRACKS_UNAVAILABLE
+from cde_harvester.core.harvest_warnings import (
+    ERDDAP_VERSION,
+    FEATURES_HIDDEN,
+    TRACKS_UNAVAILABLE,
+)
 from cde_harvester.core.issues import erddap_error_text
 from cde_harvester.core.schemas import (
     DatasetSchema,
@@ -44,9 +49,10 @@ from cde_harvester.dataset_types import (
 )
 from cde_harvester.dataset_types.geo import POINT_THRESHOLD_M
 from cde_harvester.sources.base import BaseHarvester, HarvestResult
-from cde_harvester.sources.erddap.client import ERDDAP
+from cde_harvester.sources.erddap.client import ERDDAP, HARVEST_VERSION, _refresh_period
 from cde_harvester.sources.erddap.compliance import CDEComplianceChecker
 from cde_harvester.sources.erddap.state import load_previous_hashes
+from cde_harvester.sources.erddap.windows import Summaries, summary_store
 from cde_harvester.utils import erddap_time_to_iso
 
 logger = logging.getLogger(__name__)
@@ -138,10 +144,10 @@ class ERDDAPHarvester(BaseHarvester):
     def harvest(self) -> HarvestResult:
         with SpillSet(
             flush_every=self.DATASET_FLUSH_EVERY, prefix="erddap_harvest_"
-        ) as spills:
-            return self._harvest(spills)
+        ) as spills, summary_store() as store:
+            return self._harvest(spills, store)
 
-    def _harvest(self, spills) -> HarvestResult:
+    def _harvest(self, spills, store) -> HarvestResult:
         skipped_datasets_reasons = []
         attempt_records = []
         verified_rows = []
@@ -246,7 +252,7 @@ class ERDDAPHarvester(BaseHarvester):
             try:
                 return harvest_dataset(
                     erddap, row.datasetID,
-                    previous_hashes=previous_hashes,
+                    previous_hashes=previous_hashes, store=store,
                     skip_unchanged=self.skip_unchanged,
                     run_id=self.run_id, idx=idx, total=total,
                     data_structure=data_structure, wms_url=wms_url,
@@ -372,7 +378,7 @@ class ERDDAPHarvester(BaseHarvester):
 def harvest_dataset(erddap, dataset_id, previous_hashes=None, skip_unchanged=False,
                     run_id=None, idx=None, total=None,
                     data_structure="table", wms_url=None,
-                    listing_time_min=None, listing_time_max=None):
+                    listing_time_min=None, listing_time_max=None, store=None):
     """Returns DatasetHarvestResult on success/skip; raises DatasetHarvestError
     on error (carrying the audit row the caller persists)."""
     log = erddap.get_logger()
@@ -412,6 +418,16 @@ def harvest_dataset(erddap, dataset_id, previous_hashes=None, skip_unchanged=Fal
         dataset.listing_time_max = listing_time_max
         dataset.content_hash = new_hash
         dataset.content_hash_reason = hash_reason
+        if store is not None and data_structure == "table":
+            dataset.summaries = Summaries(
+                store, dataset, HARVEST_VERSION, _refresh_period(dataset_id), skip_unchanged,
+            )
+        if hash_reason == HASH_CROISSANT_UNSUPPORTED:
+            dataset.warnings.add(
+                ERDDAP_VERSION,
+                "The source or its upstream reports ERDDAP older than 2.28. "
+                "Upgrading enables Croissant change detection to reduce repeat scans.",
+            )
         compliance_checker = CDEComplianceChecker(dataset)
 
         if compliance_checker.passes_all_checks():
@@ -511,6 +527,7 @@ def harvest_dataset(erddap, dataset_id, previous_hashes=None, skip_unchanged=Fal
                 error_message=detail,
                 duration_ms=duration_ms,
                 query_urls=_attempt_urls(erddap_url, dataset, dataset_id),
+                warnings=dataset.warnings.to_json() if dataset is not None else None,
             ),
             skipped_reason_code=HTTP_ERROR,
             message=f"{detail} harvesting {dataset_id}",
@@ -526,6 +543,7 @@ def harvest_dataset(erddap, dataset_id, previous_hashes=None, skip_unchanged=Fal
                 error_message=str(e),
                 duration_ms=duration_ms,
                 query_urls=_attempt_urls(erddap_url, dataset, dataset_id),
+                warnings=dataset.warnings.to_json() if dataset is not None else None,
             ),
             skipped_reason_code=e.reason_code,
             message=f"{e.reason_code} harvesting {dataset_id}: {e}",
@@ -541,6 +559,7 @@ def harvest_dataset(erddap, dataset_id, previous_hashes=None, skip_unchanged=Fal
                 error_message=f"{type(e).__name__}: {e}",
                 duration_ms=duration_ms,
                 query_urls=_attempt_urls(erddap_url, dataset, dataset_id),
+                warnings=dataset.warnings.to_json() if dataset is not None else None,
             ),
             skipped_reason_code=UNKNOWN_ERROR,
             message=f"{type(e).__name__} harvesting {dataset_id}: {e}",

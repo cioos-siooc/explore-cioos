@@ -124,7 +124,10 @@ A dataset can also carry **warnings**: non-fatal problems recorded on its
 attempt, shown on its dashboard page and counted per code on its server's page.
 They are not sent to Sentry. A hash-`UNCHANGED` attempt carries none, so the
 dashboard shows the warnings of the dataset's last `success` attempt, which
-describes the data still stored.
+describes the data still stored. The dataset page also shows warnings from
+the latest failed or skipped attempt. For ERDDAP errors or server diagnostics,
+the email link opens a draft with the dataset, attempt time and dashboard
+link. Choose the manager as recipient and review the draft before sending.
 
 | Code | Meaning |
 | --- | --- |
@@ -133,6 +136,10 @@ describes the data still stored.
 | `OCCURRENCES_DROPPED` | OBIS occurrences dropped for coordinates outside the Web Mercator range |
 | `NON_CF_STANDARD_NAMES` | `standard_name` values not in the CF table (ioos_qc `*_test` names excluded) |
 | `UNKNOWN_PLATFORM_VOCABULARY` | `platform` set without a recognized `platform_vocabulary`; stored as `unknown` |
+| `ERDDAP_QUERY_LIMIT` | ERDDAP rejected the query as too large. Review server limits and query cost. |
+| `EXPLORER_RESPONSE_LIMIT` | Explore stopped reading at its own 200 MB cap. |
+| `ERDDAP_TIMEOUT` | Client or HTTP timeout. Check query duration and proxy settings. |
+| `ERDDAP_VERSION` | Source or upstream predates ERDDAP 2.28 and lacks Croissant change detection. |
 | `DAY_COUNT_FALLBACK` | Per-feature day sets unavailable; `days` comes from the time span (an over-count) |
 | `RECORD_COUNT_ESTIMATED` | Rows per profile could not be sampled; one record counted per timestep |
 | `DEPTH_RANGE_UNAVAILABLE` | Trajectory per-day depth range failed or returned no values; days kept at depth 0 |
@@ -147,7 +154,7 @@ describes the data still stored.
 | --- | --- | --- |
 | Change signal | Croissant document hash (ERDDAP 2.28+: file-backed datasets, and database-backed ones with a closed time coverage) | None |
 | Unchanged dataset | Skipped after 1 request, rows kept | Re-harvested every run |
-| Upstream data cache | Off by default. With `cache: true`, data responses are kept 12 h on the `harvester_cache` volume (never the `allDatasets` listing, the Croissant change check or errors), so a re-run after an interrupted harvest is fast | `obis_cache` volume, refetched when OBIS republishes the dataset's parquet (newer `Last-Modified` than the cache) |
+| Upstream data cache | [Feature summaries](erddap.md#incremental-feature-queries) persist across runs for incremental queries. Raw response caching is off by default. With `cache: true`, data responses are kept 12 h on the `harvester_cache` volume (never the `allDatasets` listing, the Croissant change check or errors), so a re-run after an interrupted harvest is fast | `obis_cache` volume, refetched when OBIS republishes the dataset's parquet (newer `Last-Modified` than the cache) |
 | New or removed datasets | From the server's `allDatasets` listing | From [discovery](obis.md#choosing-datasets) |
 | CKAN metadata refresh | Only for re-harvested datasets: an `UNCHANGED` dataset keeps its stored CKAN title, organizations and descriptive metadata | Cached per UUID with no expiry, "not found" included |
 

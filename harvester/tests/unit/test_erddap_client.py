@@ -108,6 +108,12 @@ class TestErddapCsvToDf:
         with pytest.raises(requests.exceptions.HTTPError):
             erddap.erddap_csv_to_df("/tabledap/ds.csv")
 
+    def test_query_errors_are_inspected_without_automatic_retries(self):
+        session = client._build_retry_session()
+        retries = session.get_adapter(ERDDAP_URL).max_retries
+        assert not retries.is_retry("GET", 500)
+        assert retries.is_retry("GET", 503)
+
     def test_504_is_not_retried_immediately(self):
         from cde_harvester.sources.erddap.client import _RETRY_STATUSES
         assert 504 not in _RETRY_STATUSES
@@ -122,6 +128,21 @@ class TestErddapCsvToDf:
         with pytest.raises(requests.exceptions.HTTPError):
             erddap.erddap_csv_to_df("/tabledap/ds.csv", dataset=dataset)
         assert list(erddap.gateway_timeouts) == ["ds"]
+        assert dataset.warnings.add.call_args.args[0] == "ERDDAP_TIMEOUT"
+
+    @pytest.mark.parametrize("server_limit", [True, False])
+    def test_limit_warning_identifies_who_stopped_the_request(self, monkeypatch, server_limit):
+        erddap = _make_erddap()
+        monkeypatch.setattr(client, "MAX_RESPONSE_SIZE", 10)
+        erddap.session.get.return_value = MockResponse(
+            text="You are requesting too much data." if server_limit else "x" * 11,
+            status_code=500 if server_limit else 200,
+        )
+        dataset = MagicMock(id="ds", erddap_url=ERDDAP_URL, queried_urls=[])
+        with pytest.raises(client.ResponseTooLargeError):
+            erddap.erddap_csv_to_df("/tabledap/ds.csv", dataset=dataset)
+        expected = "ERDDAP_QUERY_LIMIT" if server_limit else "EXPLORER_RESPONSE_LIMIT"
+        assert dataset.warnings.add.call_args.args[0] == expected
 
     def test_response_too_large_raises(self):
         erddap = _make_erddap()

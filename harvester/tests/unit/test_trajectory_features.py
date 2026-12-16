@@ -5,6 +5,8 @@ from unittest.mock import MagicMock
 from urllib.parse import unquote
 
 import pandas as pd
+import pytest
+from cde_harvester.core.errors import ResponseTooLargeError
 from cde_harvester.core.harvest_warnings import HarvestWarnings
 from cde_harvester.dataset_types import extract_features, get_handler
 from cde_harvester.dataset_types.trajectory_features import (
@@ -359,7 +361,6 @@ class TestTrajectoryProfile:
         # The per-day profile count is a display enhancement; a too-large
         # response there must not fail a dataset whose days succeeded (this
         # exact failure took out a whole glider dataset in production).
-        from cde_harvester.core.errors import ResponseTooLargeError
 
         dataset = build_trajectory_dataset(cdm_data_type="TrajectoryProfile")
         inner = dataset.dataset_tabledap_query.side_effect
@@ -377,6 +378,40 @@ class TestTrajectoryProfile:
 
 
 class TestFallback:
+    def test_gateway_timeout_does_not_start_raw_downloads(self):
+        dataset = build_trajectory_dataset()
+        dataset.dataset_tabledap_query.side_effect = HTTPError(response=MagicMock(status_code=504))
+        with pytest.raises(HTTPError):
+            extract_day_stats(dataset)
+        dataset.dataset_tabledap_query.assert_called_once()
+
+    def test_no_unbounded_daily_downloads(self):
+        dataset = build_trajectory_dataset()
+        dataset.globals["time_coverage_end"] = "2022-01-01"
+        dataset.dataset_tabledap_query.side_effect = ResponseTooLargeError()
+        with pytest.raises(ResponseTooLargeError):
+            list(_iter_raw_chunks(dataset, "traj_id", has_depth=True))
+        dataset.dataset_tabledap_query.assert_called_once()
+
+    def test_reuses_raw_rows_for_track(self):
+        dataset = build_trajectory_dataset(fail_server_binning=True)
+        extract_day_stats(dataset)
+        assert len(extract_track_points(dataset)) == 6
+        calls = dataset.dataset_tabledap_query.call_args_list
+        assert sum(c.args[0].startswith("traj_id,latitude,longitude,time") for c in calls) == 1
+
+    def test_oversized_month_shrinks_subsequent_windows(self):
+        dataset = build_trajectory_dataset()
+        frame = pd.DataFrame({"time": ["2021-01-02"]})
+        dataset.dataset_tabledap_query.side_effect = [
+            ResponseTooLargeError(), frame, pd.DataFrame(),
+        ]
+        chunks = list(_iter_raw_chunks(dataset, "traj_id", has_depth=True))
+        assert len(chunks) == 1
+        urls = [c.args[0] for c in dataset.dataset_tabledap_query.call_args_list]
+        assert urls[1].endswith("&time>=2021-01-01T00:00:00Z&time<2021-01-11T00:00:00Z")
+        assert urls[2].endswith("&time>=2021-01-11T00:00:00Z&time<2021-01-21T00:00:00Z")
+
     def test_falls_back_to_chunked_download(self):
         dataset = build_trajectory_dataset(fail_server_binning=True)
         days = extract_day_stats(dataset)

@@ -80,6 +80,21 @@ export default function HarvestDataset() {
   const meta = data && data.meta;
   const currentWarnings = data?.currentWarnings || [];
   const latest = history[0];
+  const attemptWarnings =
+    latest?.status === "success" ? [] : latest?.warnings || [];
+  const diagnostics = [...attemptWarnings, ...currentWarnings].filter(
+    ({ code }) =>
+      code.startsWith("ERDDAP_") || code === "EXPLORER_RESPONSE_LIMIT",
+  );
+  const report = [
+    datasetId,
+    latest?.attempted_at,
+    latest?.status === "error" && latest.error_message?.slice(0, 300),
+    ...diagnostics.map(({ message }) => message),
+    window.location.href,
+  ]
+    .filter(Boolean)
+    .join("\n");
   // The slug is a transformed source URL; the full erddap_url (and a clean
   // hostname for display) come from the API response.
   const erddapUrl = (data && data.erddap_url) || "";
@@ -203,9 +218,21 @@ export default function HarvestDataset() {
               {latest.error_message}
             </div>
           )}
+          {attemptWarnings.length > 0 && (
+            <WarningList warnings={attemptWarnings} />
+          )}
           {currentWarnings.length > 0 && (
             <WarningList warnings={currentWarnings} />
           )}
+          {latest.source === "erddap" &&
+            (latest.status === "error" || diagnostics.length > 0) && (
+              <a
+                className="harvest-link"
+                href={`mailto:?subject=${encodeURIComponent(t("harvest.dataset.reportSubject"))}&body=${encodeURIComponent(report)}`}
+              >
+                {t("harvest.dataset.draftEmail")}
+              </a>
+            )}
           {latest.query_urls && (
             <details open={latest.status === "error"}>
               <summary className="harvest-clickable harvest-text-sm harvest-muted-strong">

@@ -26,6 +26,14 @@ feature, or a feature and a day) with the distinct values, counts,
 minimum/maximum, or first row, instead of the records themselves. Adding
 `time/86400` to the grouping groups by UTC day.
 
+If the list of feature IDs, per-feature bounds, full per-feature counts,
+trajectory-day counts or first fixes per trajectory profile exceed 200 MB
+or ERDDAP rejects them as too large, the harvester splits the published time
+coverage into consecutive UTC windows. It halves the window on overflow,
+down to one day, and makes at most 16 additional requests per query, one at
+a time. It merges repeated IDs, extrema and counts locally. Missing coverage
+or exhausted limits leave the query failed.
+
 Supported types: `TimeSeries`, `Profile`, `TimeSeriesProfile`, `Trajectory`,
 `TrajectoryProfile` (tabledap) and `Grid` (griddap). Any other
 `cdm_data_type` (e.g. `Point`, `Other`) is skipped with
@@ -124,12 +132,47 @@ flowchart TD
 Unchanged datasets are not re-harvested. The loader only bumps their
 `verified_at` and keeps their stored rows.
 
+### Incremental feature queries
+
+When an incremental harvest reaches feature extraction, it reuses summaries
+from the worker's `harvester_cache/summaries` volume directory (10 GB limit).
+It requests the full distinct station and profile ID list, including any
+subset-table positions. It also lists trajectory IDs when the server
+advertises them in `subsetVariables`. IDs derived from time retain the
+time-window strategy. The earlier Croissant skip still applies.
+
+For each cached grouped query, the harvester first reads the interval after
+the last processed timestamp through the new coverage end. It compares the
+inventory with the combined saved and recent IDs, drops retired IDs and
+requests history only for IDs still missing. Station and cast together
+identify a profile.
+String IDs use up to eight sequential batches of 6,000 encoded characters.
+Consecutive integer IDs use a range. Unsafe filters, large batches and
+incompatible grouping keys fall back to a complete grouped query.
+
+The raw trajectory fallback also checks recent observations before fetching
+older data for missing missions. It stores daily aggregates and reduced
+fixes. Without an inventory the harvester uses the time interval alone.
+If an ID first appears in both recent and historical data, its earlier
+records may wait for a full refresh.
+
+The time bounds come from `time_coverage_start` and `time_coverage_end`,
+falling back to the listing. Missing or invalid bounds disable time-based
+reuse. Profile inventories can still be compared without dates. Summary
+keys rotate every 30 days, staggered by dataset. A changed start, earlier
+end, changed variable list or missing summary also leads to a fresh query.
+Changes within an existing profile and historical edits under existing IDs
+may wait until a full scan. Use `force=true` to reconcile them immediately.
+
+### Request limits
+
 Datasets are harvested **one at a time per server**. Responses are streamed
 and abandoned past 200 MB (`RESPONSE_TOO_LARGE`). Transient statuses (408,
-413, 500, 502, 503, 520, 522, 524) are retried 3 times with backoff; each data
-request may take up to 1 hour. A 404 and ERDDAP's "no matching results",
-"too much data" and "orderByCount not available" errors are read as an empty
-result, which sends the step to its fallback rather than failing the dataset.
+413, 502, 503, 520, 522, 524) are retried 3 times with backoff; each data
+request may take up to 1 hour. HTTP 500 responses are inspected immediately
+because ERDDAP uses them for query errors. A 404, "no matching results" or
+"orderByCount not available" is treated as an empty result. A tabledap
+"too much data" response triggers size handling.
 A 504 is not retried immediately: ERDDAP keeps computing the query after the
 gateway gives up, so the whole dataset is retried once at the end of the
 server's pass, at least 20 minutes after the first 504, to pick up the cached
@@ -243,11 +286,17 @@ gliders), is kept as published but flagged `TRAJECTORY_ID_PER_SEGMENT`.
 
 **Fallback** for servers without `orderBy` interval grouping, or when the
 server-side query returns nothing: only the id/lat/lon/time(/depth) columns
-are downloaded in monthly chunks (from `time_coverage_start`/`end`; one
-request when those are missing) and reduced locally, with the track taken as
+are downloaded in monthly chunks (from the published coverage or listing; one
+request when both are missing) and reduced locally, with the track taken as
 the first fix per 30 minutes. A chunk that fails with an HTTP error is
-skipped; a chunk past the 200 MB cap fails the per-day stats
-(`RESPONSE_TOO_LARGE`).
+skipped. When a chunk exceeds the server or Explore limit, the harvester
+halves its length and keeps the smaller window for subsequent requests.
+It stops if the reduced windows would require more than 16 requests.
+A day grouping timeout (408, 504, 522 or 524) stops the attempt before any
+raw download. An oversized single day
+or an oversized response without coverage dates fails the per-day stats
+(`RESPONSE_TOO_LARGE`). If track grouping also fails, the harvester reuses
+the fixes reduced during day counting to avoid downloading the records twice.
 
 The track is best-effort: a failed or oversized track extraction never fails
 a dataset whose per-day stats succeeded, and the loader then keeps the
@@ -338,7 +387,7 @@ are no longer listed upstream (see [Loading](workflow.md#loading)).
 | `NO_PROFILES_FOUND` | skipped | Feature extraction returned nothing (no `cf_role` variable or a failed record count); the message names which |
 | `EMPTY_VARIABLE` | error | A declared variable (`cf_role` ids, time/depth, lat/lon) has no values: its per-feature query returned no rows |
 | `HTTP_ERROR` | error | ERDDAP answered an error status after retries (other than those read as an empty result); the message holds ERDDAP's own error text |
-| `RESPONSE_TOO_LARGE` | error | A required response passed the 200 MB cap |
+| `RESPONSE_TOO_LARGE` | error | A required query exceeded the ERDDAP limit or Explore’s 200 MB cap |
 | `UNKNOWN_ERROR` | error | Any other exception |
 | `LOAD_FAILED` | error | Harvested, but the run's database load failed; stored rows kept from the last run |
 
