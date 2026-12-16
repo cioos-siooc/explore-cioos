@@ -6,8 +6,6 @@ from urllib.parse import quote
 import diskcache
 import pandas as pd
 
-from cde_harvester.core.errors import ResponseTooLargeError
-
 logger = logging.getLogger(__name__)
 
 
@@ -93,7 +91,7 @@ def feature_inventory(dataset, columns, ids):
     url = f"{','.join(columns)}&distinct()"
     if "time" in ids:
         return grouped_query(dataset, url, columns, "distinct")
-    rows = _fetch_groups(dataset, url, columns, "distinct", None)
+    rows = dataset.dataset_tabledap_query(url)
     summaries = vars(dataset).get("summaries")
     if summaries is not None and not rows.empty and not rows[ids].isna().any().any():
         summaries.inventory = rows[ids].drop_duplicates()
@@ -154,7 +152,7 @@ def _by_id(dataset, url, keys, reduction, previous, since, fingerprint_changed):
 
     frames = [previous.loc[keep]]
     if since < summaries.end:
-        recent = _fetch_groups(dataset, url + summaries.constraint(since), keys, reduction, since)
+        recent = dataset.dataset_tabledap_query(url + summaries.constraint(since))
         if not recent.empty:
             recent_ids = index(recent)
             frames.append(recent.loc[recent_ids.isin(current)])
@@ -167,7 +165,7 @@ def _by_id(dataset, url, keys, reduction, previous, since, fingerprint_changed):
         if constraints is None:
             return None
         for constraint in constraints:
-            rows = _fetch_groups(dataset, url + constraint, keys, reduction, None)
+            rows = dataset.dataset_tabledap_query(url + constraint)
             if rows.empty:
                 return None
             # A cast ID can recur at several stations.
@@ -184,7 +182,7 @@ def _by_id(dataset, url, keys, reduction, previous, since, fingerprint_changed):
 def grouped_query(dataset, url, keys, reduction):
     summaries = vars(dataset).get("summaries")
     if summaries is None:
-        return _fetch_groups(dataset, url, keys, reduction, None)
+        return dataset.dataset_tabledap_query(url)
     since, previous, changed = summaries.entry(url)
     if previous is not None and summaries.inventory is not None:
         rows = _by_id(dataset, url, keys, reduction, previous, since, changed)
@@ -200,52 +198,13 @@ def grouped_query(dataset, url, keys, reduction):
 
     # Keep the initial distinct() eligible for ERDDAP's subset table.
     constraint = "" if since is None and reduction == "distinct" else summaries.constraint(since)
-    rows = _fetch_groups(dataset, url + constraint, keys, reduction, since)
+    rows = dataset.dataset_tabledap_query(url + constraint)
     if rows.empty:
         return previous if previous is not None else rows
     if previous is not None:
         rows = _merge([previous, rows], keys, reduction)
     summaries.write(url, rows)
     return rows
-
-
-def _fetch_groups(dataset, url, keys, reduction, since):
-    try:
-        return dataset.dataset_tabledap_query(url)
-    except ResponseTooLargeError:
-        bounds = coverage(dataset)
-        if not bounds:
-            raise
-        start, end = bounds
-        if since is not None:
-            start = since.floor("D")
-        if (end - start).days <= 1:
-            raise
-        width = pd.Timedelta(days=(end - start).days // 2)
-
-    frames = []
-    remaining = 16
-    while start < end:
-        stop = min(start + width, end)
-        try:
-            frame = dataset.dataset_tabledap_query(url + time_constraint(start, stop))
-        except ResponseTooLargeError:
-            if width.days == 1:
-                raise
-            width = pd.Timedelta(days=width.days // 2)
-            if end - start > width * remaining:
-                raise ResponseTooLargeError(
-                    "Grouped query needs more than 16 time windows"
-                ) from None
-            continue
-        if not frame.empty:
-            frames.append(frame)
-        remaining -= 1
-        start = stop
-
-    if not frames:
-        raise ResponseTooLargeError("No rows recovered from oversized grouped query")
-    return _merge(frames, keys, reduction)
 
 
 def _merge(frames, keys, reduction):

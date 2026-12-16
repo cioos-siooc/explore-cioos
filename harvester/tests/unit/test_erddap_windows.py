@@ -6,7 +6,6 @@ import pytest
 from cde_harvester.core.errors import ResponseTooLargeError
 from cde_harvester.core.harvest_warnings import HarvestWarnings
 from cde_harvester.dataset_types.trajectory_features import _day_stats_via_chunked_download
-from cde_harvester.sources.erddap.dataset import Dataset
 from cde_harvester.sources.erddap.windows import (
     Summaries,
     feature_inventory,
@@ -23,63 +22,11 @@ def dataset():
     })
 
 
-def test_bounds_merge_repeated_composite_ids(dataset):
-    dataset.dataset_tabledap_query.side_effect = [
-        ResponseTooLargeError(),
-        pd.DataFrame({"station": ["a", "a"], "cast": [1, 1], "depth": [5, 20]}),
-        pd.DataFrame({"station": ["a", "a"], "cast": [1, 1], "depth": [1, 10]}),
-    ]
-    bounds = Dataset.get_max_min(dataset, ["station", "cast", "depth"])
-    assert bounds.loc[("a", 1)].to_dict() == {"depth_min": 1, "depth_max": 20}
-
-
-@pytest.mark.parametrize("operation", ["sum", "distinct"])
-def test_merge_window_results(dataset, operation):
-    frame = pd.DataFrame({"id": ["a", "b"], "time": [2, 3]})
-    dataset.dataset_tabledap_query.side_effect = [ResponseTooLargeError(), frame, frame]
-    result = grouped_query(dataset, "query", ["id"], operation)
-    assert result.time.tolist() == ([4, 6] if operation == "sum" else [2, 3])
-
-
-def test_stops_at_one_day(dataset):
-    dataset.dataset_tabledap_query.side_effect = ResponseTooLargeError()
-    with pytest.raises(ResponseTooLargeError):
-        grouped_query(dataset, "query", ["id"], "distinct")
-    assert dataset.dataset_tabledap_query.call_count == 3
-
-
-def test_window_budget_counts_only_returned_windows(dataset):
-    dataset.globals["time_coverage_end"] = "2020-03-04"  # 64 days of windows
-    failures = [ResponseTooLargeError()] * 4  # full query, then 32, 16 and 8 days
-    frames = [pd.DataFrame({"id": ["a"], "time": [1]})] * 16
-    dataset.dataset_tabledap_query.side_effect = failures + frames
-    result = grouped_query(dataset, "query", ["id"], "sum")
-    assert result.time.tolist() == [16]
-
-
-def test_raises_once_the_remaining_span_needs_over_16_windows(dataset):
-    dataset.globals["time_coverage_end"] = "2020-03-04"
-    dataset.dataset_tabledap_query.side_effect = ResponseTooLargeError()
-    with pytest.raises(ResponseTooLargeError, match="16 time windows"):
-        grouped_query(dataset, "query", ["id"], "sum")
-    # full query, then 32, 16, 8 and 4 days; 2-day windows would need 32
-    assert dataset.dataset_tabledap_query.call_count == 5
-
-
-def test_no_retry_without_coverage(dataset):
-    dataset.globals = {}
+def test_oversized_query_is_not_retried_in_time_windows(dataset):
     dataset.dataset_tabledap_query.side_effect = ResponseTooLargeError()
     with pytest.raises(ResponseTooLargeError):
         grouped_query(dataset, "query", ["id"], "distinct")
     dataset.dataset_tabledap_query.assert_called_once()
-
-
-def test_first_fix_per_trajectory_profile_keeps_the_earliest_position(dataset):
-    first = pd.DataFrame({"traj": ["a"], "cast": [1], "latitude": [12]})
-    second = pd.DataFrame({"traj": ["a", "b"], "cast": [1, 1], "latitude": [11, 25]})
-    dataset.dataset_tabledap_query.side_effect = [ResponseTooLargeError(), first, second]
-    result = grouped_query(dataset, "query", ["traj", "cast"], "first")
-    assert result.latitude.tolist() == [12, 25]
 
 
 @pytest.fixture

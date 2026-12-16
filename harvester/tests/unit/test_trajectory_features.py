@@ -428,17 +428,12 @@ class TestFallback:
         calls = dataset.dataset_tabledap_query.call_args_list
         assert sum(c.args[0].startswith("traj_id,latitude,longitude,time") for c in calls) == 1
 
-    def test_oversized_month_shrinks_subsequent_windows(self):
+    def test_oversized_month_is_not_split(self):
         dataset = build_trajectory_dataset()
-        frame = pd.DataFrame({"time": ["2021-01-02"]})
-        dataset.dataset_tabledap_query.side_effect = [
-            ResponseTooLargeError(), frame, pd.DataFrame(),
-        ]
-        chunks = list(_iter_raw_chunks(dataset, "traj_id", has_depth=True))
-        assert len(chunks) == 1
-        urls = [c.args[0] for c in dataset.dataset_tabledap_query.call_args_list]
-        assert urls[1].endswith("&time>=2021-01-01T00:00:00Z&time<2021-01-11T00:00:00Z")
-        assert urls[2].endswith("&time>=2021-01-11T00:00:00Z&time<2021-01-21T00:00:00Z")
+        dataset.dataset_tabledap_query.side_effect = ResponseTooLargeError()
+        with pytest.raises(ResponseTooLargeError):
+            list(_iter_raw_chunks(dataset, "traj_id", has_depth=True))
+        dataset.dataset_tabledap_query.assert_called_once()
 
     @pytest.mark.parametrize("error", [True, ResponseTooLargeError("too much data")])
     def test_falls_back_to_chunked_download(self, error):

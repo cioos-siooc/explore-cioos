@@ -37,7 +37,7 @@ from cde_harvester.user_agent import USER_AGENT
 logging.getLogger("urllib3").setLevel(logging.WARNING)
 
 # bytes
-MAX_RESPONSE_SIZE = 2e8
+MAX_RESPONSE_SIZE = 5e8
 
 # Bodies above this spill to disk, so a multi-hundred-MB orderByCount needn't fit in RAM.
 SPOOL_MAX_IN_MEMORY = 8 * 1024 * 1024
@@ -271,8 +271,9 @@ class ERDDAP:
             if dataset is not None:
                 dataset.warnings.add(
                     EXPLORER_RESPONSE_LIMIT,
-                    "Explore stopped a response at its own 200 MB limit. "
-                    "Check whether server-side grouping is available.",
+                    "The CDE harvester stopped downloading at its own 500 MB "
+                    "limit; ERDDAP did not reject the request. Check whether "
+                    "server-side grouping is available.",
                     items=[decoded_url],
                 )
             raise
@@ -327,13 +328,14 @@ class ERDDAP:
                 if dataset is not None:
                     dataset.warnings.add(
                         ERDDAP_QUERY_LIMIT,
-                        "ERDDAP rejected the query as too large. Review download "
-                        "limits and the cost of the requested aggregation.",
+                        "The ERDDAP server rejected the query as too large under "
+                        "its own limit. Review the server's limits and the cost of "
+                        "the requested aggregation.",
                         items=[decoded_url],
                     )
                     if url.startswith("/tabledap/"):
                         raise ResponseTooLargeError(
-                            f"ERDDAP rejected the request as too large: {decoded_url}"
+                            f"ERDDAP server limit: request rejected as too large: {decoded_url}"
                         )
                 logger.error("Query too big for the server")
                 no_data = True
@@ -398,8 +400,8 @@ class ERDDAP:
                 total += len(chunk)
                 if total > MAX_RESPONSE_SIZE:
                     raise ResponseTooLargeError(
-                        f"Response exceeds {MAX_RESPONSE_SIZE:.0f} bytes "
-                        f"(aborted after {total}): {decoded_url}"
+                        f"CDE harvester download limit ({MAX_RESPONSE_SIZE / 1e6:.0f} MB) "
+                        f"reached after {total} bytes: {decoded_url}"
                     )
                 spool.write(chunk)
         except BaseException:

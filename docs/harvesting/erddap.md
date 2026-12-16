@@ -26,16 +26,11 @@ feature, or a feature and a day) with the distinct values, counts,
 minimum/maximum, or first row, instead of the records themselves. Adding
 `time/86400` to the grouping groups by UTC day.
 
-If the list of feature IDs, per-feature bounds, full per-feature counts,
-trajectory-day counts or first fixes per trajectory profile exceed 200 MB
-or ERDDAP rejects them as too large, the harvester splits the published time
-coverage into consecutive UTC windows. It halves the window on overflow,
-down to one day, one request at a time. A query covers at most 16 returned
-windows; oversized attempts don't count against that budget. It merges
-repeated IDs, extrema and counts locally. Missing coverage, a one-day window
-that is still too large, or a span needing more than 16 windows leaves the
-query failed. A failed per-feature count, trajectory-day count or track query
-then takes its fallback, as for any other error.
+A query that exceeds 500 MB or that ERDDAP rejects as too large is not
+retried in smaller pieces. The query fails and the dataset's harvest page
+shows `EXPLORER_RESPONSE_LIMIT` or `ERDDAP_QUERY_LIMIT` with the URL. A failed
+per-feature count, trajectory-day count or track query then takes its
+fallback, as for any other error.
 
 Supported types: `TimeSeries`, `Profile`, `TimeSeriesProfile`, `Trajectory`,
 `TrajectoryProfile` (tabledap) and `Grid` (griddap). Any other
@@ -172,12 +167,12 @@ may wait until a full scan. Use `force=true` to reconcile them immediately.
 ### Request limits
 
 Datasets are harvested **one at a time per server**. Responses are streamed
-and abandoned past 200 MB (`RESPONSE_TOO_LARGE`). Transient statuses (408,
+and abandoned past 500 MB (`RESPONSE_TOO_LARGE`). Transient statuses (408,
 413, 502, 503, 520, 522, 524) are retried 3 times with backoff; each data
 request may take up to 1 hour. HTTP 500 responses are inspected immediately
 because ERDDAP uses them for query errors. A 404, "no matching results" or
 "orderByCount not available" is treated as an empty result. A tabledap
-"too much data" response triggers size handling.
+"too much data" response fails the query (`RESPONSE_TOO_LARGE`).
 A 504 is not retried immediately: ERDDAP keeps computing the query after the
 gateway gives up, so the whole dataset is retried once at the end of the
 server's pass, at least 20 minutes after the first 504, to pick up the cached
@@ -290,17 +285,14 @@ covered, most within a single day (a per-dive counter, as on the C-PROOF
 gliders), is kept as published but flagged `TRAJECTORY_ID_PER_SEGMENT`.
 
 **Fallback** for servers without `orderBy` interval grouping, or when the
-server-side query returns nothing or stays too large after time windows: only the id/lat/lon/time(/depth) columns
+server-side query returns nothing or is too large: only the id/lat/lon/time(/depth) columns
 are downloaded in monthly chunks (from the published coverage or listing; one
 request when both are missing) and reduced locally, with the track taken as
 the first fix per 30 minutes. A chunk that fails with an HTTP error is
-skipped. When a chunk exceeds the server or Explore limit, the harvester
-halves its length and keeps the smaller window for subsequent requests.
-It stops if the remaining span would need more than 16 more windows.
+skipped. A chunk that exceeds the server or Explore limit fails the
+per-day stats (`RESPONSE_TOO_LARGE`).
 A day grouping timeout (408, 504, 522 or 524) stops the attempt before any
-raw download. An oversized single day
-or an oversized response without coverage dates fails the per-day stats
-(`RESPONSE_TOO_LARGE`). If track grouping also fails, the harvester reuses
+raw download. If track grouping also fails, the harvester reuses
 the fixes reduced during day counting to avoid downloading the records twice.
 
 The track is best-effort: a failed or oversized track extraction never fails
@@ -392,7 +384,7 @@ are no longer listed upstream (see [Loading](workflow.md#loading)).
 | `NO_PROFILES_FOUND` | skipped | Feature extraction returned nothing (no `cf_role` variable or a failed record count); the message names which |
 | `EMPTY_VARIABLE` | error | A declared variable (`cf_role` ids, time/depth, lat/lon) has no values: its per-feature query returned no rows |
 | `HTTP_ERROR` | error | ERDDAP answered an error status after retries (other than those read as an empty result); the message holds ERDDAP's own error text |
-| `RESPONSE_TOO_LARGE` | error | A required query exceeded the ERDDAP limit or Explore’s 200 MB cap |
+| `RESPONSE_TOO_LARGE` | error | A required query was rejected by the ERDDAP server's limit or exceeded the CDE harvester's 500 MB download limit |
 | `UNKNOWN_ERROR` | error | Any other exception |
 | `LOAD_FAILED` | error | Harvested, but the run's database load failed; stored rows kept from the last run |
 

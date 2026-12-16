@@ -134,8 +134,8 @@ the latest failed or skipped attempt.
 | `OCCURRENCES_DROPPED` | OBIS occurrences dropped for coordinates outside the Web Mercator range |
 | `NON_CF_STANDARD_NAMES` | `standard_name` values not in the CF table (ioos_qc `*_test` names excluded) |
 | `UNKNOWN_PLATFORM_VOCABULARY` | `platform` set without a recognized `platform_vocabulary`; stored as `unknown` |
-| `ERDDAP_QUERY_LIMIT` | ERDDAP rejected the query as too large. Review server limits and query cost. |
-| `EXPLORER_RESPONSE_LIMIT` | Explore stopped reading at its own 200 MB cap. |
+| `ERDDAP_QUERY_LIMIT` | The ERDDAP server rejected the query as too large under its own limit. Review server limits and query cost. |
+| `EXPLORER_RESPONSE_LIMIT` | The CDE harvester stopped downloading at its own 500 MB limit; not an ERDDAP limit. |
 | `ERDDAP_TIMEOUT` | Client or HTTP timeout. Check query duration and proxy settings. |
 | `ERDDAP_VERSION` | Source or upstream predates ERDDAP 2.28 and lacks Croissant change detection. |
 | `DAY_COUNT_FALLBACK` | Per-feature day sets unavailable; `days` comes from the time span (an over-count) |

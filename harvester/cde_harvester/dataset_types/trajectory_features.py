@@ -127,8 +127,8 @@ def _to_days(df, traj_var):
 
 
 def _iter_raw_chunks(dataset, traj_var, has_depth, since=None, constraint=""):
-    """Monthly chunks: a 1Hz glider's year-wide download was ~330MB against the
-    200MB response cap. Failed chunks are skipped."""
+    """Monthly chunks: a 1Hz glider's year-wide download was ~330MB. Chunks
+    failing with an HTTP error are skipped."""
     request_vars = ([traj_var] if traj_var else []) + ["latitude", "longitude", "time"]
     if has_depth:
         request_vars.append("depth")
@@ -142,26 +142,14 @@ def _iter_raw_chunks(dataset, traj_var, has_depth, since=None, constraint=""):
         start, end = bounds
         if since is not None:
             start = since.floor("D")
-    # Try a small selection of missions together before splitting into months.
-    width = end - start if constraint and bounds else pd.DateOffset(months=1)
-    remaining = None
     while True:
         if bounds:
-            stop = min(start + width, end)
+            stop = min(start + pd.DateOffset(months=1), end)
             time_query = time_constraint(start, stop)
         else:
             time_query = ""
         try:
             df = dataset.dataset_tabledap_query(columns + time_query)
-        except ResponseTooLargeError:
-            if not bounds or (stop - start).days <= 1:
-                raise
-            width = pd.Timedelta(days=(stop - start).days // 2)
-            if remaining is None:
-                remaining = 16
-            if end - start > width * remaining:
-                raise
-            continue
         except HTTPError as e:
             dataset.warnings.add(
                 TRAJECTORY_DATA_INCOMPLETE,
@@ -171,8 +159,6 @@ def _iter_raw_chunks(dataset, traj_var, has_depth, since=None, constraint=""):
                 count=1,
             )
         else:
-            if remaining is not None:
-                remaining -= 1
             if not df.empty:
                 yield df
         if not bounds or stop == end:
@@ -254,8 +240,8 @@ def _profile_fixes(dataset, traj_var, profile_var):
     """The fix at each profile's first sample, via orderByMin.
 
     NOT distinct() over (traj, profile, lat, lon): gliders interpolate lat/lon
-    per sample, so distinct() returns ~one row per SAMPLE (seen at 255MB against
-    the 200MB cap). Cached so extract_day_stats and extract_track_points share
+    per sample, so distinct() returns ~one row per SAMPLE (seen at 255MB).
+    Cached so extract_day_stats and extract_track_points share
     one request.
     """
     cached = getattr(dataset, "_trajectory_profile_fixes", None)
