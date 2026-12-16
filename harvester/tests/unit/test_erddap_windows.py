@@ -48,6 +48,24 @@ def test_stops_at_one_day(dataset):
     assert dataset.dataset_tabledap_query.call_count == 3
 
 
+def test_window_budget_counts_only_returned_windows(dataset):
+    dataset.globals["time_coverage_end"] = "2020-03-04"  # 64 days of windows
+    failures = [ResponseTooLargeError()] * 4  # full query, then 32, 16 and 8 days
+    frames = [pd.DataFrame({"id": ["a"], "time": [1]})] * 16
+    dataset.dataset_tabledap_query.side_effect = failures + frames
+    result = grouped_query(dataset, "query", ["id"], "sum")
+    assert result.time.tolist() == [16]
+
+
+def test_raises_once_the_remaining_span_needs_over_16_windows(dataset):
+    dataset.globals["time_coverage_end"] = "2020-03-04"
+    dataset.dataset_tabledap_query.side_effect = ResponseTooLargeError()
+    with pytest.raises(ResponseTooLargeError, match="16 time windows"):
+        grouped_query(dataset, "query", ["id"], "sum")
+    # full query, then 32, 16, 8 and 4 days; 2-day windows would need 32
+    assert dataset.dataset_tabledap_query.call_count == 5
+
+
 def test_no_retry_without_coverage(dataset):
     dataset.globals = {}
     dataset.dataset_tabledap_query.side_effect = ResponseTooLargeError()

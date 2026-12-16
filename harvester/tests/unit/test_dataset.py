@@ -549,3 +549,25 @@ class TestGetCount:
         )
 
         assert count.loc[0, "time"] == 20000
+
+    def test_oversized_count_is_empty_so_the_caller_can_fall_back(self, mock_erddap_server):
+        from io import StringIO
+
+        from cde_harvester.core.errors import ResponseTooLargeError
+
+        def _erddap_csv_to_df(url, skiprows=None, dataset=None):
+            if "/info/" in url:
+                return pd.read_csv(StringIO(ERDDAP_INFO_CSV)).fillna("")
+            raise ResponseTooLargeError("ERDDAP rejected the request as too large")
+
+        mock_erddap_server.erddap_csv_to_df.side_effect = _erddap_csv_to_df
+        from cde_harvester.sources.erddap.dataset import Dataset
+        ds = Dataset(mock_erddap_server, DATASET_ID)
+        ds.profile_ids = pd.DataFrame({"station_id": ["A", "B"]})
+
+        count = ds.get_count(
+            ["time"], ["station_id"],
+            pd.Timestamp("2020-01-01", tz="UTC"), pd.Timestamp("2020-07-19", tz="UTC"),
+        )
+
+        assert count.empty

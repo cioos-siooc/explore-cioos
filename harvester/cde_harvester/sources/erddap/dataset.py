@@ -5,7 +5,7 @@ import pandas as pd
 import requests
 from requests.exceptions import HTTPError
 
-from cde_harvester.core.errors import EmptyVariableError
+from cde_harvester.core.errors import EmptyVariableError, ResponseTooLargeError
 from cde_harvester.core.harvest_warnings import (
     UNKNOWN_PLATFORM_VOCABULARY,
     HarvestWarnings,
@@ -321,12 +321,8 @@ class Dataset:
                 self.dataset_tabledap_query(url) if skip_full_count
                 else grouped_query(self, url, groupby, "sum")
             )
-        except HTTPError as e:
-            response = e.response
-
-            self.logger.error(
-                f"HTTP ERROR during count: {response.status_code} {response.reason}"
-            )
+        except (HTTPError, ResponseTooLargeError) as e:
+            self.logger.error(f"Count query failed: {e}")
             return pd.DataFrame()
 
         if skip_full_count and not df_count.empty:

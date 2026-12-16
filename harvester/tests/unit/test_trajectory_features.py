@@ -111,21 +111,26 @@ def build_trajectory_dataset(cdm_data_type="Trajectory", with_depth=True,
     # extract_track_points to size its bucket.
     dataset._trajectory_day_count = 3
 
+    binning_error = (
+        fail_server_binning if isinstance(fail_server_binning, Exception)
+        else HTTPError("500: No operator found in constraint")
+    )
+
     def fake_query(url):
         plain = unquote(url)
         if "orderByMinMax" in plain:
             if fail_server_binning:
-                raise HTTPError("500: No operator found in constraint")
+                raise binning_error
             return _day_depth_df()
         if "orderByMin(" in plain:
             if fail_server_binning:
-                raise HTTPError("500: No operator found in constraint")
+                raise binning_error
             if "prof_id" in plain:
                 return _per_profile_track_df()
             return _per_day_track_df()
         if "orderByCount" in plain:
             if fail_server_binning:
-                raise HTTPError("500: No operator found in constraint")
+                raise binning_error
             return _day_count_df()
         # fallback full-column download (chunked): 6 fixes on 6 distinct days.
         # Longitudes zigzag ~1.5km (beyond the DP tolerance) so the shape pass
@@ -378,6 +383,28 @@ class TestTrajectoryProfile:
 
 
 class TestFallback:
+    @pytest.mark.parametrize("incremental", [True, False])
+    def test_trajectory_id_listing_only_feeds_the_incremental_cache(self, incremental):
+        dataset = build_trajectory_dataset()
+        dataset.subset_variables.return_value = {"traj_id"}
+        dataset.summaries = MagicMock(store=object(), incremental=incremental, inventory=None)
+        dataset.summaries.entry.return_value = (None, None, False)
+        dataset.summaries.constraint.return_value = ""
+        inner = dataset.dataset_tabledap_query.side_effect
+
+        def failing_listing(url):
+            if "distinct()" in unquote(url):
+                raise HTTPError("500 Internal Server Error")
+            return inner(url)
+
+        dataset.dataset_tabledap_query = MagicMock(side_effect=failing_listing)
+        assert len(extract_day_stats(dataset)) == 2
+        listed = any(
+            "distinct()" in unquote(c.args[0])
+            for c in dataset.dataset_tabledap_query.call_args_list
+        )
+        assert listed == incremental
+
     def test_gateway_timeout_does_not_start_raw_downloads(self):
         dataset = build_trajectory_dataset()
         dataset.dataset_tabledap_query.side_effect = HTTPError(response=MagicMock(status_code=504))
@@ -393,8 +420,9 @@ class TestFallback:
             list(_iter_raw_chunks(dataset, "traj_id", has_depth=True))
         dataset.dataset_tabledap_query.assert_called_once()
 
-    def test_reuses_raw_rows_for_track(self):
-        dataset = build_trajectory_dataset(fail_server_binning=True)
+    @pytest.mark.parametrize("error", [True, ResponseTooLargeError("too much data")])
+    def test_reuses_raw_rows_for_track(self, error):
+        dataset = build_trajectory_dataset(fail_server_binning=error)
         extract_day_stats(dataset)
         assert len(extract_track_points(dataset)) == 6
         calls = dataset.dataset_tabledap_query.call_args_list
@@ -412,8 +440,9 @@ class TestFallback:
         assert urls[1].endswith("&time>=2021-01-01T00:00:00Z&time<2021-01-11T00:00:00Z")
         assert urls[2].endswith("&time>=2021-01-11T00:00:00Z&time<2021-01-21T00:00:00Z")
 
-    def test_falls_back_to_chunked_download(self):
-        dataset = build_trajectory_dataset(fail_server_binning=True)
+    @pytest.mark.parametrize("error", [True, ResponseTooLargeError("too much data")])
+    def test_falls_back_to_chunked_download(self, error):
+        dataset = build_trajectory_dataset(fail_server_binning=error)
         days = extract_day_stats(dataset)
         # 6 raw fixes on 6 distinct days
         assert len(days) == 6

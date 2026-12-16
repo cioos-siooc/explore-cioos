@@ -224,7 +224,8 @@ def _fetch_groups(dataset, url, keys, reduction, since):
         width = pd.Timedelta(days=(end - start).days // 2)
 
     frames = []
-    for _ in range(16):
+    remaining = 16
+    while start < end:
         stop = min(start + width, end)
         try:
             frame = dataset.dataset_tabledap_query(url + time_constraint(start, stop))
@@ -232,14 +233,15 @@ def _fetch_groups(dataset, url, keys, reduction, since):
             if width.days == 1:
                 raise
             width = pd.Timedelta(days=width.days // 2)
+            if end - start > width * remaining:
+                raise ResponseTooLargeError(
+                    "Grouped query needs more than 16 time windows"
+                ) from None
             continue
         if not frame.empty:
             frames.append(frame)
+        remaining -= 1
         start = stop
-        if start == end:
-            break
-    else:
-        raise ResponseTooLargeError("Grouped query exceeded 16 time windows")
 
     if not frames:
         raise ResponseTooLargeError("No rows recovered from oversized grouped query")

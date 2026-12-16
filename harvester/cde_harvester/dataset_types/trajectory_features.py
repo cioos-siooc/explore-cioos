@@ -151,8 +151,6 @@ def _iter_raw_chunks(dataset, traj_var, has_depth, since=None, constraint=""):
             time_query = time_constraint(start, stop)
         else:
             time_query = ""
-        if remaining is not None:
-            remaining -= 1
         try:
             df = dataset.dataset_tabledap_query(columns + time_query)
         except ResponseTooLargeError:
@@ -173,6 +171,8 @@ def _iter_raw_chunks(dataset, traj_var, has_depth, since=None, constraint=""):
                 count=1,
             )
         else:
+            if remaining is not None:
+                remaining -= 1
             if not df.empty:
                 yield df
         if not bounds or stop == end:
@@ -434,7 +434,7 @@ def extract_track_points(dataset, per_profile=False):
             )
             try:
                 points = _query_at_interval(interval)
-            except HTTPError:
+            except (HTTPError, ResponseTooLargeError):
                 if interval == TRACK_DAY_SECONDS:
                     raise
                 # A fine bucket is the expensive query; daily fixes still
@@ -444,7 +444,7 @@ def extract_track_points(dataset, per_profile=False):
             if not points.empty:
                 points["time"] = ERDDAP.parse_erddap_dates(points["time"])
                 points = _first_fix_per_interval(points, traj_var, interval)
-    except HTTPError:
+    except (HTTPError, ResponseTooLargeError):
         log.warning(
             "Server-side track-point grouping failed for %s; falling back to "
             "chunked download + local daily downsample", dataset.id,
@@ -544,11 +544,16 @@ def extract_day_stats(dataset, count_profiles=False):
     profile_var = dataset.profile_id_variable
     has_depth = "depth" in dataset.variables_list
 
+    summaries = vars(dataset).get("summaries")
     if (
-        traj_var and "summaries" in vars(dataset)
-        and traj_var in dataset.subset_variables()
+        traj_var and summaries is not None and summaries.store is not None
+        and summaries.incremental and traj_var in dataset.subset_variables()
     ):
-        feature_inventory(dataset, [traj_var], [traj_var])
+        # Only feeds the incremental cache; without it the harvest is a full scan.
+        try:
+            feature_inventory(dataset, [traj_var], [traj_var])
+        except (HTTPError, ResponseTooLargeError):
+            log.warning("Trajectory ID listing failed for %s", dataset.id, exc_info=True)
 
     if not traj_var:
         log.warning("No cf_role=trajectory_id variable; treating dataset as one trajectory")
@@ -564,8 +569,9 @@ def extract_day_stats(dataset, count_profiles=False):
                 .agg(n_records=("n_records", "sum"))
                 .reset_index()
             )
-    except HTTPError as error:
-        if error.response is not None and error.response.status_code in (408, 504, 522, 524):
+    except (HTTPError, ResponseTooLargeError) as error:
+        response = getattr(error, "response", None)
+        if response is not None and response.status_code in (408, 504, 522, 524):
             raise
         log.warning(
             "Server-side day grouping failed for %s; falling back to "
