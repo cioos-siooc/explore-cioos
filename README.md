@@ -277,6 +277,9 @@ git push origin main                                                    # stagin
 gh release create v1.2.0 --target main                                 # production
 ```
 
+Release notes follow [docs/releasing.md](docs/releasing.md): version rules,
+the notes template and how to generate the change list.
+
 Staging runs on one Juno host, served at `beta.explore.cioos.ca` for now (its
 `NOTICES` shows a staging banner); production is another host. Both run over
 WireGuard through the shared `cioos-deploy-docker-compose` action, pinned to
