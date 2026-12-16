@@ -23,8 +23,14 @@ Sentry.init({
   sendDefaultPii: false,
   release: process.env.SENTRY_RELEASE,
   // A browser without WebGL2 gets MapUnavailable's explanation; nothing here
-  // can fix it.
-  ignoreErrors: ["GPUInitializationError"],
+  // can fix it, so it is kept only as a count: one issue, below error level.
+  beforeSend(event, hint) {
+    if (hint.originalException?.name === "GPUInitializationError") {
+      event.fingerprint = ["map-no-webgl2"];
+      event.level = "warning";
+    }
+    return event;
+  },
   integrations: [
     Sentry.reactRouterBrowserTracingIntegration({
       useEffect,
