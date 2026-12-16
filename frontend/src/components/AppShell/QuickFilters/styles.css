@@ -182,121 +182,41 @@
   box-shadow: inset 0 0 0 3px var(--cioos-primary);
 }
 
-/* Mobile: one row of pills, caption beside the icon, to cost one button's
-   height over the map. */
 @media (max-width: 700px), (max-height: 500px) {
   .quickFilters {
+    --filter-slot: min(96px, calc((100vw - 8px) / 4));
+
     align-self: center;
-    max-width: calc(100vw - 16px);
-    gap: 4px;
-    padding-bottom: 6px;
+    flex-wrap: nowrap;
+    gap: calc(var(--filter-slot) - 40px);
+    padding-bottom: 38px;
   }
 
-  /* Sized by its button: a line box around it centred the pill half a pixel off. */
-  .quickFilterArea {
-    display: flex;
+  .quickFilters:has(> :nth-child(5)) {
+    --filter-slot: min(96px, calc((100vw - 8px) / 5));
   }
 
-  .quickFilterButton,
-  .quickFilterButton:has(.quickFilterCount) {
-    flex-direction: row;
-    gap: 3px;
-    width: auto;
-    height: 30px;
-    padding: 0 7px;
-    border-radius: var(--cioos-radius-pill);
-  }
-
-  /* Icon only: four captions don't fit a 360px row. The label stays for
-     assistive tech. */
-  .quickFilterButton.quickFilterReset {
-    width: 30px;
+  .quickFilterReset {
     margin-left: 0;
-    padding: 0;
-    border-radius: 50%;
   }
 
-  .quickFilterReset .quickFilterCaption {
-    display: none;
+  .quickFilterCaption {
+    min-width: min(5.75em, calc(var(--filter-slot) - 3px));
+    width: max-content;
+    max-width: calc(var(--filter-slot) - 3px);
+    white-space: normal;
+    text-wrap: balance;
   }
 
-  .quickFilterCaption,
-  .quickFilterArea.open .quickFilterCaption {
-    position: static;
-    display: inline;
-    min-width: 0;
-    transform: none;
-    padding: 0;
-    background: none;
-    color: inherit;
-  }
-
-  /* One row of pills has no room for a second line: cut, full name in the
-     button's label. */
-  .quickFilterCaptionPlace {
-    display: inline-block;
-    max-width: 8em;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
-  /* Near the screen edge: centred, the menu ran off the left. */
   .quickFilterAreaMenu {
     left: 0;
     transform: none;
   }
-
-  .quickFilterCount {
-    order: 1;
-    padding: 1px 3px;
-    border-radius: var(--cioos-radius-pill);
-    background-color: var(--cioos-surface-2);
-  }
 }
 
-@media (max-width: 440px) {
-  .quickFilters {
-    display: grid;
-    width: calc(100vw - 16px);
-    grid-template-columns: 1.2fr 1fr 1fr 40px;
-  }
-
-  .quickFilterButton,
-  .quickFilterButton:has(.quickFilterCount) {
-    width: 100%;
-    height: 40px;
-    flex-direction: column;
-    gap: 1px;
-    padding: 0 3px;
-    border-radius: var(--cioos-radius);
-  }
-
-  .quickFilterArea,
-  .quickFilterCaptionPlace {
-    min-width: 0;
-    max-width: 100%;
-  }
-
-  .quickFilterButton:not(.quickFilterReset) svg {
-    display: none;
-  }
-
+@media (max-width: 389px) {
   .quickFilterCaption {
-    white-space: normal;
-  }
-
-  .quickFilterCount {
-    background: none;
-    padding: 0;
-    font-weight: 500;
-  }
-
-  .quickFilterButton.quickFilterReset {
-    width: 40px;
-    height: 40px;
-  }
-
-  .quickFilters:has(> :nth-child(5)) {
-    grid-template-columns: repeat(4, 1fr) 40px;
+    font-size: 11px;
+    padding-inline: 4px;
   }
 }
