@@ -4,7 +4,7 @@ const express = require("express");
 const router = express.Router();
 const db = require("../db");
 const createDBFilter = require("../utils/dbFilter");
-const { check } = require("express-validator");
+const { body, check } = require("express-validator");
 
 const { pipeline, MAX_TILE_ZOOM } = require("../utils/routePipeline");
 const {
@@ -27,6 +27,11 @@ const {
   coarseRollupBranch,
   unionBranches,
 } = require("../utils/selection");
+
+// A coverage-cell click brings every marker inside the cell, which outgrew
+// a URL. Bounded to keep the ANY() prefilter cheap and the body inside
+// express.json()'s 100 kB default.
+const MAX_CLICKED_BUCKETS = 10000;
 
 // A low-zoom tile with a long trail otherwise holds ~the whole catalogue
 // (~107k trajectories in one z3 tile, a ~5 MB tile that OOMs the browser).
@@ -453,7 +458,7 @@ router.get(
 /**
  * @swagger
  * /tiles/datasets:
- *   get:
+ *   post:
  *     summary: Per-dataset metric for the tile buckets under a map click
  *     tags: [Tiles]
  *     description: >
@@ -481,18 +486,28 @@ router.get(
  *           `cells` for /tiles/cells (trajectory + OBIS coverage).
  *         schema: { type: string, enum: [main, cells], default: main }
  *       - in: query
- *         name: hexes
- *         description: Comma list of hex pks that were clicked.
- *         schema: { type: string }
- *       - in: query
- *         name: points
- *         description: >
- *           Comma list of point pks that were clicked (source=main at point
- *           zoom).
- *         schema: { type: string }
- *       - in: query
  *         name: metric
  *         schema: { type: string, enum: [records, days, datasets], default: records }
+ *     requestBody:
+ *       description: >
+ *         The clicked buckets. A body rather than the query string because a
+ *         coverage-cell click brings every marker inside the cell, which
+ *         outgrew a URL.
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               hexes:
+ *                 description: Hex pks that were clicked.
+ *                 type: array
+ *                 items: { type: integer }
+ *               points:
+ *                 description: >
+ *                   Point pks that were clicked (source=main at point zoom).
+ *                 type: array
+ *                 items: { type: integer }
  *     responses:
  *       200:
  *         description: One row per dataset in the requested buckets.
@@ -506,18 +521,19 @@ router.get(
  *                   pk: { type: integer }
  *                   count: { type: integer }
  */
-router.get(
+router.post(
   "/datasets",
   ...pipeline({
     checks: [
       check("z").isInt({ min: 0, max: MAX_TILE_ZOOM }),
       check("source").isIn(["main", "cells"]).optional(),
-      // Bounded: a click gathers a handful of buckets, never hundreds.
-      check(["hexes", "points"])
-        .matches(/^[0-9]+(,[0-9]+)*$/)
-        .isLength({ max: 2000 })
+      body(["hexes", "points"])
+        .isArray({ max: MAX_CLICKED_BUCKETS })
         .optional(),
+      body(["hexes.*", "points.*"]).isInt({ min: 0 }).toInt(),
     ],
+    // The buckets are in the body, which the cache key does not see.
+    cacheFor: null,
   }),
   async (req, res) => {
     const filters = await createDBFilter(req.query);
@@ -528,8 +544,7 @@ router.get(
     const { tier: hexTier, pointColumn: zoomPKColumn } = tierForZoom(z);
     const metric = parseMetric(req.query.metric);
 
-    const hexPks = req.query.hexes ? req.query.hexes.split(",") : [];
-    const pointPks = req.query.points ? req.query.points.split(",") : [];
+    const { hexes: hexPks = [], points: pointPks = [] } = req.body ?? {};
     if (!hexPks.length && !pointPks.length) {
       return res.status(400).json({ errors: ["hexes or points is required"] });
     }

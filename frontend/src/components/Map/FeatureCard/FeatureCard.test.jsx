@@ -393,11 +393,15 @@ describe("FeatureCard", () => {
     );
     expect(cardFor(hexRow)).toHaveTextContent("30 days of data");
     const asked = globalThis.fetch.mock.calls
-      .map(([input]) => new URL(input).searchParams)
-      .filter((params) => params.has("source"));
-    expect(asked.map((params) => params.toString())).toEqual([
-      expect.stringMatching(/source=cells&hexes=5$/),
-      expect.stringMatching(/source=main&points=42$/),
+      .filter(([input]) => new URL(input).pathname.endsWith("/tiles/datasets"))
+      .map(([input, init]) => [
+        new URL(input).searchParams.get("source"),
+        init.method,
+        JSON.parse(init.body),
+      ]);
+    expect(asked).toEqual([
+      ["cells", "POST", { hexes: [5] }],
+      ["main", "POST", { points: [42] }],
     ]);
   });
 

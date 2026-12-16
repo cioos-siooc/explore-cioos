@@ -18,47 +18,49 @@ const EMPTY = new Map();
 const MAX_CACHED_RESPONSES = 30;
 
 export default function useCellDatasetDays(query, combinedQueries, dataLayers) {
-  // Answers keyed by url (space-joined when a click takes two). State rather
-  // than a ref because it is read during render: a url already answered
+  // Answers keyed by the click's requests. State rather
+  // than a ref because it is read during render: a click already answered
   // renders its figures on the first pass.
   const [answers, setAnswers] = useState(EMPTY);
 
   const buckets = query?.buckets;
-  const hexes = buckets?.hexPks?.join(",") || "";
-  const points = buckets?.pointPks?.join(",") || "";
+  const hexes = buckets?.hexPks ?? [];
+  const points = buckets?.pointPks ?? [];
 
   // A marker-click query carries no items or buckets. A coverage hex's markers
   // are profiles only the main source has, so that click takes one request per
-  // source.
-  let url = null;
-  if (hexes || points) {
+  // source. The pks go in the body: a coverage cell brings every marker inside
+  // it, which outgrew a URL.
+  let requests = [];
+  if (hexes.length || points.length) {
     // The tiles' own suffix, so the metric and layer switches cannot drift.
     const suffix = buildTileSuffix(combinedQueries, dataLayers).replace(
       /^\?/,
       "",
     );
-    const urlFor = (source, key, pks) => {
+    const urlFor = (source) => {
       const params = new URLSearchParams(suffix);
       params.set("z", buckets.z);
       params.set("source", source);
-      params.set(key, pks);
       return `${server}/tiles/datasets?${params.toString()}`;
     };
-    url = [
-      hexes && urlFor(buckets.source || "main", "hexes", hexes),
-      points && urlFor("main", "points", points),
-    ]
-      .filter(Boolean)
-      .join(" ");
+    requests = [
+      hexes.length && {
+        url: urlFor(buckets.source || "main"),
+        body: { hexes },
+      },
+      points.length && { url: urlFor("main"), body: { points } },
+    ].filter(Boolean);
   }
+  const key = requests.length ? JSON.stringify(requests) : null;
 
   useEffect(() => {
-    if (!url || answers.has(url)) return undefined;
+    if (!key || answers.has(key)) return undefined;
 
     const controller = new AbortController();
     const remember = (byPk) =>
       setAnswers((prev) => {
-        const next = new Map(prev).set(url, byPk);
+        const next = new Map(prev).set(key, byPk);
         // Map iterates in insertion order, so the first key is the oldest.
         if (next.size > MAX_CACHED_RESPONSES) {
           next.delete(next.keys().next().value);
@@ -67,8 +69,13 @@ export default function useCellDatasetDays(query, combinedQueries, dataLayers) {
       });
 
     Promise.all(
-      url.split(" ").map((part) =>
-        fetch(part, { signal: controller.signal }).then((response) => {
+      JSON.parse(key).map(({ url, body }) =>
+        fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        }).then((response) => {
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
           return response.json();
         }),
@@ -85,9 +92,9 @@ export default function useCellDatasetDays(query, combinedQueries, dataLayers) {
         remember(EMPTY);
       });
     return () => controller.abort();
-  }, [url, answers]);
+  }, [key, answers]);
 
   // Derived, not held: a new click shows no figure until its own answer lands,
   // rather than briefly showing the last cell's.
-  return (url && answers.get(url)) || EMPTY;
+  return (key && answers.get(key)) || EMPTY;
 }
