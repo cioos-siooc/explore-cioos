@@ -10,3 +10,8 @@ export function selectionLayerFilter(baseFilter, ring) {
   ];
   return baseFilter ? ["all", baseFilter, inside] : inside;
 }
+
+// Selection rings must also cover markers in tiles loaded after a pan.
+export function selectionHighlightFilter(ring) {
+  return selectionLayerFilter(undefined, ring) ?? ["in", "pk", ""];
+}

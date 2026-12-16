@@ -32,7 +32,6 @@ import {
   getCurrentRangeLevel,
   mapCoverPadding,
   polygonIsRectangle,
-  viewportCountRange,
   rangesEqual,
   revealOffset,
   zoomToDatasetCamera,
@@ -86,7 +85,6 @@ import {
   datasetPksOf,
   gridsCovering,
   dedupeGriddapByPk,
-  featureHasDataset,
   griddapHitLayers,
   griddapTitle,
   idsOutsideDataset,
@@ -97,10 +95,14 @@ import {
   trackClickLayers,
   trackItemsIn,
 } from "./hitTest.js";
+import { onSettledMove, panRange, viewportRanges } from "./viewport.js";
 import { radiusExpression } from "./pointRadius.js";
 import { rampExpression, toRampStops } from "./hexRamp.js";
 import { focusedPointFeatures } from "./focusedPoints.js";
-import { selectionLayerFilter } from "./selectionFilter.js";
+import {
+  selectionLayerFilter,
+  selectionHighlightFilter,
+} from "./selectionFilter.js";
 import { createTileRetry } from "./tileRetry.js";
 import { withBoxHint, withPolygonHint } from "./DrawHint/drawHintModes.js";
 
@@ -293,9 +295,6 @@ const drawControlOptions = {
   ],
 };
 
-// A debounce, not a throttle: one measurement at the end of a gesture, so a
-// hesitant pan doesn't renumber the legend halfway through.
-const VIEWPORT_RAMP_DEBOUNCE_MS = 400;
 const MAP_VIEW_DEBOUNCE_MS = 250;
 
 // Partial opacity so coincident tracks compound: 27 St. Lawrence voyages in
@@ -321,18 +320,10 @@ const DRAW_UPDATE_DEBOUNCE_MS = 300;
 // trailed the cursor, and flashed a chip on every cell; wait for the cursor
 // to rest.
 const HOVER_DEBOUNCE_MS = 250;
-// Zoomed in, one or two cells are often all there is; falling back to the
-// catalogue-wide domain painted them pale. generateColorStops gives a
-// one-value range a mid shade.
-const MIN_VIEWPORT_HEXES = 1;
-// How far the visible maximum may drift from the painted one before a pan
-// re-shades. Counts snap to nice steps (quantizeCountRange), so within 2x the
-// re-shade would mostly just flicker.
-const PAN_RESCALE_FACTOR = 2;
 // Only one is ever on screen, and queryRenderedFeatures returns nothing for a
 // layer outside its zoom range, so asking for both needs no zoom test.
 const HEX_LAYER_IDS = ["hexes", "coverage-hexes"];
-const POINT_LAYER_IDS = ["points"];
+const RAMP_LAYER_IDS = [...HEX_LAYER_IDS, "points"];
 const NO_HEX_HOVERED = ["==", ["get", "pk"], -1];
 const HEX_HOVER_LAYERS = [
   {
@@ -586,7 +577,6 @@ export default function CreateMap({
     return retry;
   });
   const drawPolygon = useRef(draw);
-  const doFinalCheck = useRef(false);
   const layersLoaded = useRef(false);
   const colorStops = useRef([]);
   const coverageColorStops = useRef([]);
@@ -988,7 +978,6 @@ export default function CreateMap({
           coordinates: [bboxPolygonObj.geometry.coordinates[0]],
         },
       });
-      highlightPoints(bboxPolygonObj.geometry.coordinates[0]);
       setPolygon(bboxPolygonObj.geometry.coordinates[0]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -996,7 +985,6 @@ export default function CreateMap({
 
   function deleteAllShapes() {
     drawPolygon.current?.deleteAll();
-    map.current.setFilter("points-highlighted", ["in", "pk", ""]);
     setPolygon();
   }
 
@@ -1196,39 +1184,16 @@ export default function CreateMap({
     });
   }
 
-  // Read from rendered features, so a viewport-scaled ramp costs no request.
-  // A pass that gives up keeps the last good threshold: blanking it un-faded
-  // the map on every unmeasurable moment.
-  function measureVisibleHexRange(focusPk, layerIds = HEX_LAYER_IDS) {
-    const layers = layerIds.filter((id) => map.current.getLayer(id));
-    if (!layers.length) return undefined;
-    // Only with the whole globe in view, where the catalogue-wide tier is the
-    // honest domain anyway.
-    if (!viewportQueryIsReliable()) return undefined;
-    // Hidden layers and layers outside their zoom range return nothing.
-    const features = map.current.queryRenderedFeatures({ layers });
-    if (features.length < MIN_VIEWPORT_HEXES) return undefined;
-    const counts = [];
-    // A plain loop: chained filter/map arrays would be the expensive part over
-    // every rendered hex. Duplicates across tile boundaries barely move a
-    // percentile.
-    for (const feature of features) {
-      // Greyed cells carry none of the ramp's colours, so they don't set its
-      // domain.
-      if (focusPk !== undefined && !featureHasDataset(feature, focusPk))
-        continue;
-      const count = Number(feature.properties?.count);
-      if (Number.isFinite(count) && count > 0) counts.push(count);
-    }
-    return viewportCountRange(counts);
+  function measureViewport() {
+    if (!viewportQueryIsReliable()) return {};
+    const layers = RAMP_LAYER_IDS.filter((id) => map.current.getLayer(id));
+    if (!layers.length) return {};
+    return viewportRanges(
+      map.current.queryRenderedFeatures({ layers }),
+      rampFocusPk.current,
+    );
   }
 
-  // Re-measure when the counts change meaning (rampQueryEpoch), the ramp is
-  // scaled to another dataset (rampFocusPk), or the integer zoom changes. A pan
-  // isn't part of the key: re-shading on every settle flickered. It re-shades
-  // only when the view's maximum leaves the painted one by PAN_RESCALE_FACTOR
-  // (rescaleIfPannedOut). Integer zoom, not the hex tier: z0 and z4 share a
-  // grid but show wildly different extents.
   function rampKey() {
     return [
       rampQueryEpoch.current,
@@ -1237,76 +1202,36 @@ export default function CreateMap({
     ].join("|");
   }
 
-  function applyViewportHexRange(range) {
-    if (rangesEqual(viewportHexRange.current, range)) return;
-    viewportHexRange.current = range;
-    setColorStopsRef.current();
-    onViewportHexRangeRef.current(range);
-  }
-
-  // Marker size follows the view like the hex shades: the catalogue's point
-  // range is set by single-day casts, so every long-running mooring in view
-  // drew at full size.
-  function applyViewportPointRange(range) {
-    if (rangesEqual(viewportPointRange.current, range)) return;
-    viewportPointRange.current = range;
-    setColorStopsRef.current();
-    onViewportPointRangeRef.current(range);
-  }
-
-  function rescalePointsIfPannedOut() {
-    const painted = viewportPointRange.current;
-    const range = measureVisibleHexRange(rampFocusPk.current, POINT_LAYER_IDS);
-    if (!range) return;
-    const ratio = painted ? range[1] / painted[1] : Infinity;
-    if (ratio > PAN_RESCALE_FACTOR || ratio < 1 / PAN_RESCALE_FACTOR) {
-      applyViewportPointRange(range);
-    }
-  }
-
-  // Once per settled pan. An absent measurement (nothing on screen) keeps the
-  // painted ramp: the global tier would re-shade empty water for nothing.
-  function rescaleIfPannedOut() {
+  function refreshViewportHexRange() {
+    if (!map.current || map.current.isMoving()) return;
+    const key = rampKey();
+    const pan = rampMeasuredFor.current === key;
+    if (pan && !panSettlePending.current) return;
+    // Parent tiles stand in during zoom. Measuring them would repaint the
+    // whole layer just before the replacement tiles arrive.
     if (!hexSourcesLoaded()) return;
     panSettlePending.current = false;
-    rescalePointsIfPannedOut();
-    const painted = viewportHexRange.current;
-    if (!painted) return;
-    const range = measureVisibleHexRange(rampFocusPk.current);
-    if (!range) return;
-    const ratio = range[1] / painted[1];
-    if (ratio > PAN_RESCALE_FACTOR || ratio < 1 / PAN_RESCALE_FACTOR) {
-      applyViewportHexRange(range);
+    const measured = measureViewport();
+    const hex = pan
+      ? panRange(viewportHexRange.current, measured.hex)
+      : measured.hex;
+    const point = pan
+      ? panRange(viewportPointRange.current, measured.point)
+      : measured.point;
+    const hexChanged = !rangesEqual(viewportHexRange.current, hex);
+    const pointChanged = !rangesEqual(viewportPointRange.current, point);
+    if (hexChanged || pointChanged) {
+      viewportHexRange.current = hex;
+      viewportPointRange.current = point;
+      setColorStopsRef.current();
+      if (hexChanged) onViewportHexRangeRef.current(hex);
+      if (pointChanged) onViewportPointRangeRef.current(point);
     }
-  }
-
-  // Cheap to call spuriously: the key test stops the loop, since repainting a
-  // data-driven property re-renders the map, which calls this.
-  function refreshViewportHexRange() {
-    if (!map.current) return;
-    const key = rampKey();
-    if (rampMeasuredFor.current === key) {
-      if (panSettlePending.current) rescaleIfPannedOut();
-      return;
-    }
-    // Tiles still in flight: hold what's painted and measure at the next idle.
-    // Mid-load the rendered hexes include the previous zoom's stand-in tiles,
-    // and each re-colouring relayouts every loaded tile (see IS_DIMMED), which
-    // slowed the very tiles being waited on.
-    if (!hexSourcesLoaded()) return;
-    const range = measureVisibleHexRange(rampFocusPk.current);
-    applyViewportPointRange(
-      measureVisibleHexRange(rampFocusPk.current, POINT_LAYER_IDS),
-    );
-    // Pinned, holding colours through a drag.
-    if (range !== undefined) rampMeasuredFor.current = key;
-    // Loaded and empty IS an answer, so the global tier takes over. Not pinned:
-    // panning into data at this zoom should find it at the next idle.
-
-    applyViewportHexRange(range);
-    // Even with nothing repainted, this settles the ramp the first reveal waits
-    // for.
-    revealDataIfRamped(range);
+    rampMeasuredFor.current =
+      hex !== undefined || (point !== undefined && rangeLevelsRef.current)
+        ? key
+        : undefined;
+    revealDataIfRamped(hex);
   }
 
   // Invalidated, not dropped: the painted ramp stays until a fresh measurement
@@ -1419,7 +1344,6 @@ export default function CreateMap({
 
   const griddapCoverageRef = useRef(null);
   const griddapExtentsRef = useRef(griddapExtents);
-  const wmsMoveHandler = useRef(null);
   // Bumped on every overlay change so stale in-flight GetMap loads are dropped.
   const wmsRenderToken = useRef(0);
   const polygonRef = useRef(null);
@@ -1609,10 +1533,6 @@ export default function CreateMap({
   function removeWmsOverlay() {
     wmsRenderToken.current += 1;
     hideWmsSpinner();
-    if (wmsMoveHandler.current) {
-      map.current.off("moveend", wmsMoveHandler.current);
-      wmsMoveHandler.current = null;
-    }
     if (map.current.getLayer("wms-overlay")) {
       map.current.removeLayer("wms-overlay");
     }
@@ -1845,7 +1765,6 @@ export default function CreateMap({
         type: "Feature",
         geometry: { type: "Polygon", coordinates: [drawRequest.ring] },
       });
-      highlightPoints(drawRequest.ring);
       setPolygon(drawRequest.ring);
       return;
     }
@@ -1872,58 +1791,35 @@ export default function CreateMap({
       return;
     }
     renderWmsImage(activeWmsOverlay);
-    const rerender = debounce(() => renderWmsImage(activeWmsOverlay), 300);
-    wmsMoveHandler.current = rerender;
-    map.current.on("moveend", rerender);
+    const invalidateImage = () => {
+      wmsRenderToken.current += 1;
+      hideWmsSpinner();
+    };
+    map.current.on("movestart", invalidateImage);
+    const stopUpdating = onSettledMove(
+      map.current,
+      () => renderWmsImage(activeWmsOverlay),
+      300,
+    );
     setDataLayersVisibility(false);
     // Once per dataset: the user may have moved off it on purpose.
     if (revealedWmsPk.current !== activeWmsOverlay.pk) {
       revealedWmsPk.current = activeWmsOverlay.pk;
       revealBounds(boundsFromGeoJson(activeWmsOverlay.bbox), { frame: true });
     }
-    return () => removeWmsOverlay();
+    return () => {
+      map.current.off("movestart", invalidateImage);
+      stopUpdating();
+      removeWmsOverlay();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeWmsOverlay, polygon]);
 
   useEffect(() => {
     selectionRing.current = polygon;
+    invalidateHexRamp();
     applySelectionFilter();
   }, [polygon]);
-
-  function highlightPoints(polygon) {
-    if (polygon && polygon.length >= 4) {
-      const features = map.current
-        .queryRenderedFeatures({ layers: ["points"] })
-        .map((point) => {
-          return {
-            type: "Feature",
-            geometry: {
-              type: "Point",
-              // Note order: longitude, latitude.
-              coordinates: point.geometry.coordinates,
-            },
-            properties: { ...point.properties },
-          };
-        });
-
-      const featureCollection = { type: "FeatureCollection", features };
-      const searchWithin = helpers.polygon([polygon]);
-      const pointsWithinPolygon = turfPointsWithinPolygon(
-        featureCollection,
-        searchWithin,
-      );
-
-      const filter = pointsWithinPolygon.features.reduce(
-        function (memo, feature) {
-          memo.push(feature.properties.pk);
-          return memo;
-        },
-        ["in", "pk"],
-      );
-
-      map.current.setFilter("points-highlighted", filter);
-    }
-  }
 
   const mapQueryRef = useRef(mapQueryString);
 
@@ -1984,8 +1880,6 @@ export default function CreateMap({
     // Guard on source existence, not map.loaded() (see refreshCombinedSources).
     if (!map.current || !map.current.getSource("cde-tiles")) return;
 
-    map.current.setFilter("points-highlighted", ["in", "pk", ""]);
-
     invalidateHexRamp();
     refreshCombinedSources(mapQueryString);
     markDataStale("observations");
@@ -1994,12 +1888,10 @@ export default function CreateMap({
       markDataStale("tracks");
     }
     setLoading(true);
-    doFinalCheck.current = true;
 
     const drawnShape = drawPolygon.current.getAll().features[0];
     if (drawnShape) {
       const ring = drawnShape.geometry.coordinates[0];
-      highlightPoints(ring);
       setPolygon(ring);
     } else {
       setPolygon();
@@ -2432,7 +2324,7 @@ export default function CreateMap({
           // A ring around a greyed circle would still read as picked out.
           "circle-stroke-width": ["case", IS_DIMMED, 0, 0.75],
         },
-        filter: ["in", "pk", ""],
+        filter: selectionHighlightFilter(selectionRing.current),
       },
       POLAR_CAPS_LAYER_ID,
     );
@@ -2831,6 +2723,12 @@ export default function CreateMap({
   }
 
   function applySelectionFilter() {
+    if (map.current?.getLayer("points-highlighted")) {
+      map.current.setFilter(
+        "points-highlighted",
+        selectionHighlightFilter(selectionRing.current),
+      );
+    }
     Object.entries(SELECTION_FILTERED_LAYERS).forEach(([layerId, filter]) => {
       if (!map.current?.getLayer(layerId)) return;
       map.current.setFilter(
@@ -3209,23 +3107,25 @@ export default function CreateMap({
     };
 
     const debouncedHover = debounce((e) => {
-      if (map.current) handleHover(e);
+      if (map.current && !map.current.isMoving()) handleHover(e);
     }, HOVER_DEBOUNCE_MS);
     map.current.on("mousemove", (e) => {
       setHoveredDataset();
       debouncedHover(e);
     });
 
-    // No mousemove fires once the cursor leaves the canvas.
-    map.current.on("mouseout", () => {
+    const clearHover = () => {
       debouncedHover.cancel();
       setGriddapHovered([]);
       setHexHover(null);
       if (!draw.getMode().includes("draw") && !depthToolActiveRef.current) {
-        map.current.getCanvas().style.cursor = "grab";
+        if (!map.current.isMoving())
+          map.current.getCanvas().style.cursor = "grab";
         popup.remove();
       }
-    });
+    };
+    map.current.on("mouseout", clearHover);
+    map.current.on("movestart", clearHover);
   }
 
   function installClick() {
@@ -3374,12 +3274,8 @@ export default function CreateMap({
 
       // A click on empty water is the touch user's only undo: it closes the
       // card and drops the spatial selection (not the download selection, which
-      // is derived from the results). getLayer guard: a click before
-      // 'style.load' would setFilter on a layer that doesn't exist yet.
+      // is derived from the results).
       if (!query && drawPolygon.current.getAll().features.length === 0) {
-        if (map.current.getLayer("points-highlighted")) {
-          map.current.setFilter("points-highlighted", ["in", "pk", ""]);
-        }
         setPolygon();
       }
     };
@@ -3498,23 +3394,18 @@ export default function CreateMap({
       map.current.loaded = () => true;
       map.current.addControl(draw, "bottom-right");
       delete map.current.loaded;
+      // Restore the shape with the draw control. The map can be interactive
+      // well before the last basemap tile lets "load" fire.
+      if (selectionRing.current) {
+        draw.add({
+          type: "Feature",
+          geometry: { type: "Polygon", coordinates: [selectionRing.current] },
+        });
+      }
       if (mode !== "simple_select") draw.changeMode(mode);
     });
 
-    map.current.once("load", () => {
-      loadTurfUnion();
-      // Puts a share link's spatial selection back into the draw control so it
-      // is drawn, editable (click it), and survives the next filter change
-      // (which re-derives the selection from the control).
-      const sharedSelection = polygon;
-      if (sharedSelection) {
-        drawPolygon.current.add({
-          type: "Feature",
-          geometry: { type: "Polygon", coordinates: [sharedSelection] },
-        });
-        highlightPoints(sharedSelection);
-      }
-    });
+    map.current.once("load", loadTurfUnion);
 
     installHover();
     installClick();
@@ -3526,7 +3417,6 @@ export default function CreateMap({
       }
       const feature = drawPolygon.current.getAll().features[0];
       const polygon = feature.geometry.coordinates[0];
-      highlightPoints(polygon);
       setPolygon(polygon);
       map.current.getCanvas().style.cursor = "unset";
       // draw.create fires from inside the changeMode() that's finishing the
@@ -3542,7 +3432,6 @@ export default function CreateMap({
       const feature = drawPolygon.current.getAll().features[0];
       if (!feature) return;
       const polygon = feature.geometry.coordinates[0];
-      highlightPoints(polygon);
       setPolygon(polygon);
     }, DRAW_UPDATE_DEBOUNCE_MS);
     map.current.on("draw.update", commitDrawUpdate);
@@ -3579,27 +3468,20 @@ export default function CreateMap({
       if (focusedDatasetPk.current) {
         hoverHighlightPoints(focusedDatasetPk.current);
       }
-      if (
-        doFinalCheck.current &&
-        drawPolygon.current.getAll().features.length > 0 &&
-        map.current.getZoom() >= 7
-      ) {
-        setLoading(true);
-        highlightPoints(
-          drawPolygon.current.getAll().features[0].geometry.coordinates[0],
-        );
-      }
-      doFinalCheck.current = false;
       setLoading(false);
     });
 
-    // The stops depend on the zoom band; stale point-level stops would clamp
-    // every hex into a single green.
-    map.current.on("zoomend", () => setColorStopsRef.current());
-    // Highlighted at 'idle' only: here the new zoom's tiles aren't in yet, so
-    // the pass was wasted work in the middle of a wheel zoom.
+    // Within a tier, only the settled viewport measurement changes the scale.
+    let previousZoom = map.current.getZoom();
     map.current.on("zoomend", () => {
-      doFinalCheck.current = true;
+      const zoom = map.current.getZoom();
+      if (
+        getCurrentRangeLevel(defaultRangeLevels, previousZoom) !==
+        getCurrentRangeLevel(defaultRangeLevels, zoom)
+      ) {
+        setColorStopsRef.current();
+      }
+      previousZoom = zoom;
     });
     // toArray() is [[west,south],[east,north]], the shape boundsIntersect
     // wants.
@@ -3614,7 +3496,11 @@ export default function CreateMap({
     };
     // A wheel zoom ends in a moveend at every pause; re-rendering the app and
     // rewriting the URL on each one stuttered the next notch.
-    map.current.on("moveend", debounce(pushMapView, MAP_VIEW_DEBOUNCE_MS));
+    const stopPublishing = onSettledMove(
+      map.current,
+      pushMapView,
+      MAP_VIEW_DEBOUNCE_MS,
+    );
     // moveend doesn't fire until the first interaction, so seed at the reveal:
     // 'idle' waits on every tile, leaving the in-view count empty for as long
     // as the slowest source took.
@@ -3658,6 +3544,7 @@ export default function CreateMap({
     // (see the drawRequest effect), but the control must be added for them to
     // exist.
     map.current.addControl(drawPolygon.current, "bottom-right");
+    return stopPublishing;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -3783,40 +3670,36 @@ export default function CreateMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Registered once so the debounce survives re-renders. 'idle' measures
-  // undebounced: waiting after it put the re-colouring visibly after the map
-  // stopped. The repaint -> 'idle' loop is cut by the ramp key. 'moveend' and
-  // 'sourcedata' keep the debounce, for maps that never fully settle.
+  // A source can finish before its tiles are drawn. Wait for that frame,
+  // without waiting for unrelated imagery or tracks to go idle.
   useEffect(() => {
-    if (!map.current) return;
-    // Un-dimming stale layers rides the same pass, so new tiles come up at
-    // full strength in the colours they keep.
-    const measureAndSettle = () => {
+    const instance = map.current;
+    if (!instance) return;
+    const measure = () => {
       refreshViewportHexRange();
       settleStaleData();
     };
-    const measure = debounce(measureAndSettle, VIEWPORT_RAMP_DEBOUNCE_MS);
-    const measureNow = () => {
-      measure.cancel();
-      measureAndSettle();
+    const schedule = () => {
+      if (instance.isMoving()) return;
+      instance.once("render", measure);
     };
-    const onDataSourceLoaded = (e) => {
-      if (!e.isSourceLoaded) return;
-      if (HEX_SOURCE_IDS.includes(e.sourceId)) measure();
-      else if (e.sourceId === "tracks") settleStaleData();
+    const onData = (event) => {
+      if (!event.isSourceLoaded) return;
+      if (HEX_SOURCE_IDS.includes(event.sourceId)) schedule();
+      else if (event.sourceId === "tracks") settleStaleData();
     };
     const onMoveEnd = () => {
       panSettlePending.current = true;
-      measure();
+      schedule();
     };
-    map.current.on("moveend", onMoveEnd);
-    map.current.on("sourcedata", onDataSourceLoaded);
-    map.current.on("idle", measureNow);
+    instance.on("moveend", onMoveEnd);
+    instance.on("sourcedata", onData);
+    instance.on("idle", measure);
     return () => {
-      measure.cancel();
-      map.current.off("moveend", onMoveEnd);
-      map.current.off("sourcedata", onDataSourceLoaded);
-      map.current.off("idle", measureNow);
+      instance.off("render", measure);
+      instance.off("moveend", onMoveEnd);
+      instance.off("sourcedata", onData);
+      instance.off("idle", measure);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
