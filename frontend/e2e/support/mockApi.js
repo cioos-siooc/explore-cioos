@@ -30,11 +30,7 @@ const EMPTY_TILEJSON = JSON.stringify({
   bounds: [-180, -85.051129, 180, 85.051129],
 });
 
-const TELEMETRY_HOSTS = [
-  "ingest.sentry.io",
-  "plausible.cioos.ca",
-  "matomo.cioos.ca",
-];
+const TELEMETRY_HOSTS = ["ingest.sentry.io", "plausible.cioos.ca"];
 const GEONAMES_HOST = "geogratis.gc.ca";
 
 // Playwright runs route handlers in REVERSE registration order. Returns the

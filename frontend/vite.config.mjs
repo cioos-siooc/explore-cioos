@@ -65,6 +65,14 @@ export default defineConfig(({ mode }) => {
       ),
       "process.env.ENVIRONMENT": JSON.stringify(env.ENVIRONMENT),
       "process.env.SENTRY_RELEASE": JSON.stringify(env.SENTRY_RELEASE),
+      // || "": Vitest assigns define{} onto the real process.env, which turns
+      // an unset value into the truthy string "undefined".
+      "process.env.PLAUSIBLE_URL": JSON.stringify(env.PLAUSIBLE_URL || ""),
+      "process.env.PLAUSIBLE_DOMAIN": JSON.stringify(
+        env.PLAUSIBLE_DOMAIN || "",
+      ),
+      "process.env.MATOMO_URL": JSON.stringify(env.MATOMO_URL || ""),
+      "process.env.MATOMO_SITE_ID": JSON.stringify(env.MATOMO_SITE_ID || ""),
     },
     server: {
       port: 8000,
