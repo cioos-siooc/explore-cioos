@@ -2,8 +2,13 @@ FROM ghcr.io/astral-sh/uv:python3.14-trixie-slim
 
 # git: uv fetches the git-sourced dependencies (metadata-xml,
 # cioos-metadata-conversion), and the slim base doesn't ship it.
+# postgresql-client-18 (pg_dump/pg_restore/psql, Back Up and Restore Database):
+# from PGDG, as trixie ships 17 and pg_dump refuses a newer server. Keep the
+# major in step with database/Dockerfile.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git \
+    && apt-get install -y --no-install-recommends git postgresql-common \
+    && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+    && apt-get install -y --no-install-recommends postgresql-client-18 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home app
 

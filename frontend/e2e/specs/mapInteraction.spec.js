@@ -98,6 +98,32 @@ test.describe("pointing at the map", () => {
     }).toPass({ timeout: 20_000 });
   });
 
+  test("clears the old hex on zoom and picks it up again after panning", async ({
+    page,
+  }) => {
+    await openAt(page, HEX);
+    await hoverUntil(page, [0, 0], () =>
+      expect(chip(page)).toContainText("18 days of data", { timeout: 1000 }),
+    );
+    await page.mouse.wheel(0, 100);
+    await expect(chip(page)).toHaveCount(0);
+    await expect
+      .poll(() => Number(new URL(page.url()).searchParams.get("zoom")))
+      .toBeLessThan(2.75);
+    const { x, y } = await canvasCentre(page);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 55, y, { steps: 8 });
+    await page.waitForTimeout(200);
+    await page.mouse.up();
+    await expect
+      .poll(() => Number(new URL(page.url()).searchParams.get("lon")))
+      .toBeLessThan(HEX.lon - 1);
+    await hoverUntil(page, [55, 0], () =>
+      expect(chip(page)).toContainText("18 days of data", { timeout: 1000 }),
+    );
+  });
+
   test("the hover chip follows a language switch", async ({ page }) => {
     await openAt(page, HEX);
     const { x, y } = await canvasCentre(page);

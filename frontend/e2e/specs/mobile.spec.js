@@ -1,6 +1,6 @@
 import { expect, test } from "../support/test.js";
 import { openApp } from "../support/appPage.js";
-import { VIEWPORTS } from "../support/constants.js";
+import { DEFAULT_VIEW, VIEWPORTS } from "../support/constants.js";
 
 test.use({ viewport: VIEWPORTS.mobile });
 
@@ -213,3 +213,43 @@ test.describe("a phone held landscape", () => {
     ).toBeInViewport();
   });
 });
+
+for (const lang of ["en", "fr"]) {
+  test(`keeps all five quick filters on one row in ${lang}`, async ({
+    page,
+  }) => {
+    const view = DEFAULT_VIEW.replace("lang=en", `lang=${lang}`);
+    const polygon = "[[-66,44],[-64,44],[-64,45.5],[-66,44]]";
+    await page.goto(`/${view}&polygon=${polygon}`);
+    const buttons = page
+      .getByTestId("quick-filters")
+      .locator(".quickFilterButton");
+    await expect(buttons).toHaveCount(5);
+    for (const width of [320, 375, 390, 540, 700]) {
+      await page.setViewportSize({ width, height: 844 });
+      const boxes = await buttons.evaluateAll((items) =>
+        items.map((item) => ({
+          ...item.getBoundingClientRect().toJSON(),
+          iconWidth: item.querySelector("svg").getBoundingClientRect().width,
+          caption: item
+            .querySelector(".quickFilterCaption")
+            .getBoundingClientRect()
+            .toJSON(),
+        })),
+      );
+      expect(new Set(boxes.map((box) => box.top)).size).toBe(1);
+      let previousRight = 0;
+      for (const box of boxes) {
+        expect(box.iconWidth).toBeGreaterThan(0);
+        expect(box.caption.top).toBeGreaterThan(box.bottom);
+        expect(box.caption.left).toBeGreaterThanOrEqual(previousRight);
+        expect(box.caption.right).toBeLessThanOrEqual(width);
+        expect(box.caption.height).toBeLessThanOrEqual(30);
+        previousRight = box.caption.right;
+        expect(box.width).toBeGreaterThan(0);
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        expect(box.right).toBeLessThanOrEqual(width);
+      }
+    }
+  });
+}
