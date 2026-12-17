@@ -1,4 +1,5 @@
 import { beforeAll, describe, it, expect, vi } from "vitest";
+import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 
 import { POLAR_CAPS_LAYER_ID } from "./basemapStyle.js";
 import {
@@ -7,9 +8,10 @@ import {
   applyStyle,
   observationLayerIds,
   rampStyle,
-  revealStyle,
+  observationOpacityStyle,
   trackFocusStyle,
   trackLayerIds,
+  trackOpacityStyle,
 } from "./mapLayers.js";
 
 function fakeMap(existing = []) {
@@ -38,7 +40,7 @@ function fakeMap(existing = []) {
 }
 
 const styles = () => [
-  revealStyle(false),
+  observationOpacityStyle(0),
   rampStyle({ stops: [], coverageStops: [], radiusRange: [1, 100] }),
   trackFocusStyle(undefined),
 ];
@@ -104,16 +106,39 @@ describe("applyStyle", () => {
   });
 });
 
-describe("revealStyle", () => {
+describe("observationOpacityStyle", () => {
+  const values = (style) =>
+    Object.values(style).flatMap(({ paint }) => Object.values(paint));
+
   it("holds every count-ramp layer at zero until revealed", () => {
-    const hidden = Object.values(revealStyle(false)).flatMap(({ paint }) =>
-      Object.values(paint),
+    expect(values(observationOpacityStyle(0)).every((v) => v === 0)).toBe(true);
+    expect(values(observationOpacityStyle(1)).some((v) => v === 0)).toBe(false);
+  });
+
+  // MapLibre rejects a 'zoom' expression that isn't top-level, and a throwing
+  // setPaintProperty would leave the layers stuck dimmed.
+  it("dims to valid paint values", () => {
+    const layers = Object.entries({
+      ...observationOpacityStyle(0.25),
+      ...trackOpacityStyle(0.25),
+    }).map(([id, { paint }]) => ({
+      id,
+      type: { fill: "fill", line: "line", circle: "circle", icon: "symbol" }[
+        Object.keys(paint)[0].split("-")[0]
+      ],
+      source: "s",
+      "source-layer": "l",
+      paint,
+    }));
+    const style = {
+      version: 8,
+      sources: { s: { type: "vector", tiles: ["https://x/{z}/{x}/{y}"] } },
+      layers,
+    };
+    expect(validateStyleMin(style)).toEqual([]);
+    expect(trackOpacityStyle(0.25)["track-lines"].paint["line-opacity"]).toBe(
+      0.55 * 0.25,
     );
-    expect(hidden.every((value) => value === 0)).toBe(true);
-    const shown = Object.values(revealStyle(true)).flatMap(({ paint }) =>
-      Object.values(paint),
-    );
-    expect(shown.some((value) => value === 0)).toBe(false);
   });
 });
 

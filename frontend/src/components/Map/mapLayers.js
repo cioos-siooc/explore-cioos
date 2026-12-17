@@ -222,10 +222,25 @@ const COVERAGE_HEX_OUTLINE_OPACITY_EXPRESSION = [
 // Each table is { layerId: { paint?, layout? } }: one definition serves both
 // the layer's creation and every later update (applyStyle).
 
+// A 'zoom' interpolate must stay top-level, so the scale goes into its stop
+// outputs.
+function scaleOpacity(value, scale) {
+  if (scale === 1) return value;
+  if (scale === 0) return 0;
+  if (typeof value === "number") return value * scale;
+  if (value[0] === "interpolate") {
+    return value.map((v, i) =>
+      i > 3 && i % 2 === 0 ? scaleOpacity(v, scale) : v,
+    );
+  }
+  return ["*", scale, value];
+}
+
 // The count-ramp layers are created at zero opacity and revealed once their
-// colours are final (see revealData in Map.jsx).
-export function revealStyle(revealed) {
-  const opacity = (value) => (revealed ? value : 0);
+// colours are final (see revealData in Map.jsx); a partial scale dims the
+// previous filters' tiles while new ones load (see markDataStale).
+export function observationOpacityStyle(scale) {
+  const opacity = (value) => scaleOpacity(value, scale);
   return {
     hexes: {
       paint: { "fill-opacity": opacity(zoomOpacity((z) => z <= HEX_MAX_ZOOM)) },
@@ -263,6 +278,22 @@ export function revealStyle(revealed) {
     "focused-points": { paint: { "circle-opacity": opacity(CIRCLE_OPACITY) } },
     "focused-points-halo": {
       paint: { "circle-opacity": opacity(HALO_OPACITY) },
+    },
+  };
+}
+
+export function trackOpacityStyle(scale) {
+  const headOpacity = scaleOpacity(TRACK_HEAD_OPACITY, scale);
+  return {
+    "track-lines": {
+      paint: { "line-opacity": scaleOpacity(TRACK_LINE_OPACITY, scale) },
+    },
+    "track-heads": { paint: { "icon-opacity": headOpacity } },
+    "track-heads-fixed": {
+      paint: {
+        "circle-opacity": headOpacity,
+        "circle-stroke-opacity": headOpacity,
+      },
     },
   };
 }
@@ -849,7 +880,7 @@ const merge = (spec, styles) => ({
 });
 
 // Every source and layer the data draws with, created once the style is up.
-// `styles` are the current revealStyle/rampStyle/trackFocusStyle tables, so a
+// `styles` are the current observationOpacityStyle/rampStyle/trackFocusStyle tables, so a
 // layer is born in its current state.
 export function addDataLayers(
   map,

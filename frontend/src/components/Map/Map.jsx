@@ -88,8 +88,9 @@ import {
   griddapLayerIds,
   observationLayerIds,
   rampStyle,
-  revealStyle,
+  observationOpacityStyle,
   trackFocusStyle,
+  trackOpacityStyle,
   trackLayerIds,
   visibilityStyle,
 } from "./mapLayers.js";
@@ -102,6 +103,14 @@ const MAP_VIEW_DEBOUNCE_MS = 250;
 // direct_select fires draw.update on every drag tick, and setPolygon feeds
 // the /pointQuery fetch.
 const DRAW_UPDATE_DEBOUNCE_MS = 300;
+// setTiles keeps the previous filters' tiles painted until each is replaced,
+// seconds on a cold query, so those layers are dimmed meanwhile. Opacity is
+// zoom-only, so the swap costs no worker relayout.
+const DATA_STALE_OPACITY = 0.25;
+const STALE_GROUPS = {
+  observations: { sources: HEX_SOURCE_IDS, style: observationOpacityStyle },
+  tracks: { sources: ["tracks"], style: trackOpacityStyle },
+};
 // The round trip is exact to float noise for a point really on the surface,
 // off by tens of pixels for one that isn't (see viewportQueryIsReliable).
 const SURFACE_ROUND_TRIP_TOLERANCE_PX = 1;
@@ -228,6 +237,8 @@ export default function CreateMap({
   const rampQueryEpoch = useRef(0);
   // See revealData.
   const dataRevealed = useRef(false);
+  // See markDataStale.
+  const staleData = useRef({ observations: false, tracks: false });
   const firstPaintReported = useRef(false);
   // Mirrors firstPaintReported purely to reach the DOM; the ref stays the guard
   // because reportFirstPaint reads it synchronously.
@@ -286,14 +297,19 @@ export default function CreateMap({
     HEX_SOURCE_IDS.forEach((id) => tileRetry.reset(id));
     map.current.getSource("cde-tiles").setTiles([tileQuery]);
     map.current.getSource("cde-cells").setTiles([cellTileQuery]);
+    markDataStale("observations");
     return true;
+  }
+
+  function tracksShown() {
+    const { tracksMode, dataLayers } = latest.current;
+    return tracksMode && anyTrajectoryLayerOn(dataLayers);
   }
 
   // Hidden tracks are left alone; whatever shows them refetches.
   function reloadTrackTiles() {
-    const { mapQueryString, scrubTime, trailingDays, tracksMode, dataLayers } =
-      latest.current;
-    if (!tracksMode || !anyTrajectoryLayerOn(dataLayers)) return;
+    const { mapQueryString, scrubTime, trailingDays } = latest.current;
+    if (!tracksShown()) return;
     if (!map.current?.getSource("tracks")) return;
     tileRetry.reset("tracks");
     map.current
@@ -333,12 +349,32 @@ export default function CreateMap({
   //
   // Zero opacity rather than 'visibility: none': queryRenderedFeatures skips a
   // hidden layer, and measuring the hexes is what decides the reveal. One-way:
-  // later filter changes repaint in place.
+  // later filter changes dim instead (markDataStale).
   function revealData() {
     if (dataRevealed.current || !map.current) return;
     dataRevealed.current = true;
     reportFirstPaint();
-    applyStyle(map.current, revealStyle(true));
+    applyStyle(map.current, observationOpacityStyle(1));
+  }
+
+  // Before the first reveal the layers are already invisible.
+  function markDataStale(group) {
+    if (!dataRevealed.current || staleData.current[group]) return;
+    staleData.current[group] = true;
+    applyStyle(map.current, STALE_GROUPS[group].style(DATA_STALE_OPACITY));
+  }
+
+  function settleStaleData() {
+    if (!map.current) return;
+    Object.entries(STALE_GROUPS).forEach(([group, { sources, style }]) => {
+      if (!staleData.current[group]) return;
+      const loaded = sources.every(
+        (id) => !map.current.getSource(id) || map.current.isSourceLoaded(id),
+      );
+      if (!loaded) return;
+      staleData.current[group] = false;
+      applyStyle(map.current, style(1));
+    });
   }
 
   // What the first-paint splash waits on: hexes painted with their final ramp
@@ -1009,6 +1045,8 @@ export default function CreateMap({
 
   const reloadForQuery = useEffectEvent(() => {
     if (!reloadHexTiles()) return;
+    // reloadForTracks refetches them for the same change.
+    if (tracksShown()) markDataStale("tracks");
     setLoading(true);
     setPolygon(
       drawPolygon.current.getAll().features[0]?.geometry.coordinates[0],
@@ -1021,6 +1059,7 @@ export default function CreateMap({
   const reloadForDataLayers = useEffectEvent(() => {
     if (!reloadHexTiles()) return;
     reloadTrackTiles();
+    if (tracksShown()) markDataStale("tracks");
     applyLayerVisibility();
   });
   useEffect(() => reloadForDataLayers(), [dataLayers]);
@@ -1226,7 +1265,7 @@ export default function CreateMap({
           tracksVisible: latest.current.tracksMode,
         },
         [
-          revealStyle(dataRevealed.current),
+          observationOpacityStyle(dataRevealed.current ? 1 : 0),
           rampStyle(rampState()),
           trackFocusStyle(trackFocusApplied.current),
         ],
@@ -1565,13 +1604,18 @@ export default function CreateMap({
   const watchViewportRamp = useEffectEvent(() => {
     const instance = map.current;
     if (!instance) return;
+    const measure = () => {
+      refreshViewportHexRange();
+      settleStaleData();
+    };
     const schedule = () => {
       if (instance.isMoving()) return;
-      instance.once("render", refreshViewportHexRange);
+      instance.once("render", measure);
     };
     const onData = (event) => {
-      if (event.isSourceLoaded && HEX_SOURCE_IDS.includes(event.sourceId))
-        schedule();
+      if (!event.isSourceLoaded) return;
+      if (HEX_SOURCE_IDS.includes(event.sourceId)) schedule();
+      else if (event.sourceId === "tracks") settleStaleData();
     };
     const onMoveEnd = () => {
       panSettlePending.current = true;
@@ -1579,12 +1623,12 @@ export default function CreateMap({
     };
     instance.on("moveend", onMoveEnd);
     instance.on("sourcedata", onData);
-    instance.on("idle", refreshViewportHexRange);
+    instance.on("idle", measure);
     return () => {
-      instance.off("render", refreshViewportHexRange);
+      instance.off("render", measure);
       instance.off("moveend", onMoveEnd);
       instance.off("sourcedata", onData);
-      instance.off("idle", refreshViewportHexRange);
+      instance.off("idle", measure);
     };
   });
   useEffect(() => watchViewportRamp(), []);
