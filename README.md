@@ -154,8 +154,9 @@ or renames a table therefore migrates "cleanly" and then fails at query time wit
 
 The `Rebuild Database` deployment fixes this in place. It drops the `cde` schema,
 re-applies all SQL in one transaction, flushes the redis tile cache and triggers a
-full harvest. **It destroys all harvested data**, so `confirm` must equal
-`DB_NAME`; pass `-p run_harvest=false` to leave the database empty.
+full harvest. **It destroys all harvested data** (backed up first when
+`CDE_BACKUP_URL` is set), so `confirm` must equal `DB_NAME`; pass
+`-p run_harvest=false` to leave the database empty.
 
 ```sh
 docker exec <prefect_worker> sh -c "cd /app/harvester && uv run prefect deployment run \
@@ -165,6 +166,22 @@ docker exec <prefect_worker> sh -c "cd /app/harvester && uv run prefect deployme
 Prefer this to deleting the Postgres volume. If you must delete it, it is named
 for the compose project (e.g. `explore-cioos-production_postgres18-data`) — check
 `docker volume ls` first. Redis has no volume; restarting it clears the cache.
+
+### Backups
+
+With `CDE_BACKUP_URL` set (see `.env.sample`), each `Harvest All Sources` run
+`pg_dump`s the whole database to `<CDE_BACKUP_URL>/<timestamp>/`; `Back Up
+Database` takes one on demand. Download-job emails are removed from every backup.
+`Restore Database` replaces the database with the newest backup (or
+`-p source=<url>`) in one transaction, after backing up the current data. A
+backup carries its schema, so restore one taken by the version now deployed:
+
+```sh
+docker exec <prefect_worker> sh -c "cd /app/harvester && uv run prefect deployment run \
+  'Restore Database/cde-restore-database' -p confirm=$DB_NAME"
+```
+
+Backups are never pruned; expire them with a lifecycle rule on the bucket.
 
 ## Downloads
 

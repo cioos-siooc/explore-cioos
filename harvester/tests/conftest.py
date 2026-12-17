@@ -22,6 +22,8 @@ DB_ENV_SETTINGS = (
     "DB_PASSWORD",
     "DB_HOST_EXTERNAL",
     "DB_PORT",
+    # With S3 credentials also in .env, a test would back up to the real bucket.
+    "CDE_BACKUP_URL",
 )
 
 
