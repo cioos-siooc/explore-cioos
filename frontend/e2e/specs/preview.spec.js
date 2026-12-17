@@ -1,5 +1,6 @@
 import { expect, test } from "../support/test.js";
 import { openApp } from "../support/appPage.js";
+import { VIEWPORTS } from "../support/constants.js";
 import { resolveFixture } from "../support/fixtureStore.js";
 
 // The record preview modal, opened the way a shared link opens it: every plot
@@ -40,14 +41,21 @@ async function openPreview(page, extra = "") {
   await expect(page.getByRole("dialog")).toBeVisible();
 }
 
-// Phones fold the plot settings above the plot; the folding stays open across
-// the Table/Plot flip, so this is needed once per test.
+// Compact screens keep the plot settings behind a button, opened as a dialog.
 async function showSettings(page) {
   const settings = page.getByRole("button", {
     name: "Plot settings",
     exact: true,
   });
   if (await settings.isVisible()) await settings.click();
+}
+
+// The settings dialog covers the Plot/Table switch.
+async function closeSettings(page) {
+  const dialog = page.getByRole("dialog", { name: "Plot settings" });
+  if (await dialog.isVisible()) {
+    await dialog.getByRole("button", { name: "Close" }).click();
+  }
 }
 
 test.describe("record preview", () => {
@@ -67,29 +75,25 @@ test.describe("record preview", () => {
     await expect(plot(page).first()).toBeVisible();
     await showSettings(page);
 
-    const mode = (name) =>
-      page
-        .getByTestId("preview-mode-toggle")
-        .getByRole("button", { name, exact: true });
+    const mode = page.getByTestId("preview-mode-picker-toggle");
+    const pick = async (name) => {
+      await mode.click();
+      await page.getByRole("menuitemradio", { name, exact: true }).click();
+    };
 
-    await expect(mode("Markers + Line")).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    await mode("Markers").click();
+    // A TimeSeriesProfile opens as a section, drawn as markers.
+    await expect(mode).toHaveText("Markers");
+    await pick("Markers + Line");
 
-    await expect(mode("Markers")).toHaveAttribute("aria-pressed", "true");
+    await expect(mode).toHaveText("Markers + Line");
     await expect
       .poll(() => new URL(page.url()).searchParams.get("pmode"))
-      .toBe("markers");
+      .toBe("markers+lines");
 
     // Back to the default and the param goes, rather than being pinned at it.
-    await mode("Markers + Line").click();
+    await pick("Markers");
 
-    await expect(mode("Markers + Line")).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    await expect(mode).toHaveText("Markers");
     await expect
       .poll(() => new URL(page.url()).searchParams.get("pmode"))
       .toBeNull();
@@ -100,15 +104,24 @@ test.describe("record preview", () => {
   }) => {
     await openPreview(page, "&pmode=lines");
     await expect(plot(page).first()).toBeVisible();
+    const mode = page.getByTestId("preview-mode-picker-toggle");
     await showSettings(page);
-    await expect(page.getByRole("button", { name: "Line" })).toBeVisible();
+    await expect(mode).toHaveText("Line");
+    await closeSettings(page);
 
-    await page.getByRole("button", { name: "Table" }).click();
+    // Two radios on a wide screen; on a phone, one button to the other view.
+    const showView = (name) =>
+      page
+        .getByRole("radio", { name })
+        .or(page.getByRole("button", { name, exact: true }))
+        .click();
+    await showView("Table");
     await expect(plot(page)).toHaveCount(0);
-    await page.getByRole("button", { name: "Plot" }).click();
+    await showView("Plot");
 
     await expect(plot(page).first()).toBeVisible();
-    await expect(page.getByRole("button", { name: "Line" })).toBeVisible();
+    await showSettings(page);
+    await expect(mode).toHaveText("Line");
   });
 
   test("closing clears the record and every plot param with it", async ({
@@ -172,8 +185,7 @@ const LONG_LABELS = {
 };
 
 // Only a Profile draws its record title inside the figure, above the panel
-// titles, and no recorded dataset is one. Only a TimeSeriesProfile or a
-// TrajectoryProfile is offered the colour plot.
+// titles, and no recorded dataset is one.
 async function serveLongLabelProfile(page, cdmDataType = "Profile") {
   await page.route("**/pointQuery*", (route) => {
     const datasets = JSON.parse(resolveFixture(route.request().url()).body);
@@ -243,6 +255,8 @@ test.describe("record preview labels", () => {
   test("a profile's panel titles never reach the figure title", async ({
     page,
   }) => {
+    // Compact screens move the record title out of the figure, into a header.
+    await page.setViewportSize(VIEWPORTS.desktop);
     await openApp(
       page,
       `dataset=${DATASET}&preview=${encodeURIComponent(RECORD)}&pvars=CHLA,PSAL,SIGT`,
@@ -252,22 +266,6 @@ test.describe("record preview labels", () => {
     await expect
       .poll(() => labelOverlaps(page))
       .toEqual({ count: 5, problems: [] });
-  });
-
-  test("a colour plot's bar titles stay beside their own bars", async ({
-    page,
-  }) => {
-    await serveLongLabelProfile(page, "TimeSeriesProfile"); // routed after the beforeEach's Profile, so it wins
-    await openApp(
-      page,
-      `dataset=${DATASET}&preview=${encodeURIComponent(RECORD)}&playout=color&pvars=CHLA,PSAL,SIGT`,
-    );
-    await expect(plot(page).first()).toBeVisible();
-    // The time axis, three depth axes and three bars; the record title sits
-    // above the figure.
-    await expect
-      .poll(() => labelOverlaps(page))
-      .toEqual({ count: 7, problems: [] });
   });
 });
 
@@ -325,10 +323,10 @@ test.describe("record preview pinned axis", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 600 });
-    await serveLongLabelProfile(page, "TimeSeriesProfile"); // routed after the beforeEach's Profile, so it wins
+    await serveLongLabelProfile(page, "TimeSeries"); // routed after the beforeEach's Profile, so it wins
     await openApp(
       page,
-      `dataset=${DATASET}&preview=${encodeURIComponent(RECORD)}&playout=color&pvars=CHLA,PSAL,SIGT`,
+      `dataset=${DATASET}&preview=${encodeURIComponent(RECORD)}&pvars=CHLA,PSAL,SIGT`,
     );
     await expect(plot(page).first()).toBeVisible();
     const scroller = page.locator(".datasetPreviewPlotArea");
@@ -372,7 +370,7 @@ test.describe("record preview pinned axis", () => {
   test("a wide profile's depth axis stays in view while its panels scroll sideways", async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 900, height: 700 });
+    await page.setViewportSize({ width: 480, height: 700 });
     await openApp(
       page,
       `dataset=${DATASET}&preview=${encodeURIComponent(RECORD)}&pvars=CHLA,PSAL,SIGT`,

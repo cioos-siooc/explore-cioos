@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "../../../test/renderWithProviders.jsx";
 import {
   MOBILE_WIDTH,
+  TABLET_WIDTH,
   setTouchScreen,
   setViewportWidth,
 } from "../../../test/viewport.js";
@@ -66,15 +67,22 @@ const DATASET = {
   first_eov_column: "temperature",
 };
 
-// The colour plot is offered only for a record holding many profiles.
+// A record holding many profiles.
 const STATION = { ...DATASET, cdm_data_type: "TimeSeriesProfile" };
 
-function open(url = "/", dataset = DATASET, table = TABLE) {
+function open(
+  url = "/",
+  dataset = DATASET,
+  table = TABLE,
+  sample,
+  previewQuery,
+) {
   const user = userEvent.setup({ delay: null });
   renderWithProviders(
     <DatasetPreview
-      datasetPreview={{ table }}
+      datasetPreview={{ table, sample }}
       previewError={null}
+      previewQuery={previewQuery}
       inspectDataset={dataset}
       inspectRecordID="record-1"
       setInspectRecordID={vi.fn()}
@@ -162,110 +170,27 @@ describe("DatasetPreviewPlot", () => {
     expect(rowCaptioned("Y axis")).toHaveTextContent("temperature");
   });
 
-  it("swaps to the colour plot's controls when its layout is picked", async () => {
-    const user = open("/", STATION);
-    await plotted();
-    const layout = screen.getByTestId("preview-layout-toggle");
-    expect(screen.getByRole("button", { name: "Panels" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    await user.click(screen.getByRole("button", { name: "Color plot" }));
-    expect(layout).toContainElement(
-      screen.getByRole("button", { name: "Color plot", pressed: true }),
-    );
-
-    await waitFor(() =>
-      expect(screen.getByTestId("plotly")).toHaveAttribute(
-        "data-hovermode",
-        "closest",
-      ),
-    );
-    expect(rowCaptioned("X axis")).toHaveTextContent("time");
-    expect(rowCaptioned("Y axis")).toHaveTextContent("depth");
-    // The same searchable pickers as the panel layout's axes.
-    expect(variableSearch("X axis")).toBeInTheDocument();
-    expect(variableSearch("Y axis")).toBeInTheDocument();
-    // Color by is the multi-pick now, and the single colour dimension's scale
-    // row is not offered.
-    expect(rowCaptioned("Color by")).toHaveTextContent("temperature");
-    expect(screen.queryByText("Color scale")).not.toBeInTheDocument();
-    // A filled colour plot has no markers or line to choose between.
-    expect(screen.queryByText("Plot type")).not.toBeInTheDocument();
-  });
-
-  it("caps the colour plot at five variables, a link's extras dropped", async () => {
-    const measurements = ["m1", "m2", "m3", "m4", "m5", "m6", "m7"];
-    const wideTable = {
-      columnNames: ["depth", "time", ...measurements],
-      columnTypes: ["float", "String", ...measurements.map(() => "float")],
-      columnUnits: ["m", "UTC", ...measurements.map(() => null)],
-      rows: [
-        [0, "2024-01-01T00:00:00Z", ...measurements.map(() => 1)],
-        [5, "2024-01-01T00:05:00Z", ...measurements.map(() => 2)],
-      ],
-    };
-    const user = open(
-      "/?playout=color&pvars=m1,m2,m3,m4,m5,m6",
-      { ...STATION, first_eov_column: "m1" },
-      wideTable,
-    );
-    await plotted();
-    expect(rowCaptioned("Color by")).toHaveTextContent("m5");
-    expect(rowCaptioned("Color by")).not.toHaveTextContent("m6");
-
-    await user.click(variableSearch("Color by"));
-    expect(screen.getByText("Up to 5 variables")).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "m6" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
-  });
-
-  it("grids the colour plot across several X, unpinned", async () => {
-    const user = open("/?playout=color", STATION);
-    await plotted();
-    expect(document.querySelector(".pinnedAxis")).not.toBeNull();
-
-    await user.click(variableSearch("X axis"));
-    await user.click(screen.getByRole("option", { name: "salinity ( PSU )" }));
-
-    await waitFor(() => expect(traceCount()).toBe(2));
-    expect(rowCaptioned("X axis")).toHaveTextContent("time");
-    expect(rowCaptioned("X axis")).toHaveTextContent("salinity");
-    expect(document.querySelector(".pinnedAxis")).toBeNull();
-  });
-
-  it("offers a scale per colour variable in More options, not a colour", async () => {
-    const user = open("/?playout=color", STATION);
-    await plotted();
-    await user.click(screen.getByRole("button", { name: "More options" }));
-    const row = document
-      .querySelector('label[for="rename-temperature"]')
-      .closest(".labelEditorRow");
-    expect(row.querySelector(".colorScaleChip")).not.toBeNull();
-    expect(row.querySelector(".dropdownButtonSwatch")).toBeNull();
-  });
-
   it("inverts a lone Y axis from the row that picks it, pressed for a depth", async () => {
     const user = open();
     const plot = await plotted();
-    const invert = within(rowCaptioned("Y axis")).getByRole("button", {
-      name: "Invert Y axis: depth ( m )",
+    const invert = within(rowCaptioned("Y axis")).getByRole("checkbox", {
+      name: "Reverse axis direction: depth (m)",
     });
-    expect(invert).toHaveAttribute("aria-pressed", "true");
+    expect(invert).toBeChecked();
     expect(plot).toHaveAttribute("data-y-autorange", "reversed");
 
     await user.click(invert);
 
-    expect(invert).toHaveAttribute("aria-pressed", "false");
+    expect(invert).not.toBeChecked();
     expect(screen.getByTestId("plotly")).not.toHaveAttribute(
       "data-y-autorange",
     );
     // One axis, one control: More options repeats no checkbox for it.
     await user.click(screen.getByRole("button", { name: "More options" }));
     expect(
-      screen.queryByRole("checkbox", { name: /Invert Y axis/ }),
+      within(document.querySelector(".labelEditor")).queryByRole("checkbox", {
+        name: /Reverse axis direction/,
+      }),
     ).not.toBeInTheDocument();
   });
 
@@ -276,13 +201,13 @@ describe("DatasetPreviewPlot", () => {
     });
     await plotted();
     expect(
-      within(rowCaptioned("Y axis")).queryByRole("button", {
-        name: /Invert Y axis/,
+      within(rowCaptioned("Y axis")).queryByRole("checkbox", {
+        name: /Reverse axis direction/,
       }),
     ).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "More options" }));
     expect(
-      screen.getAllByRole("checkbox", { name: /Invert Y axis/ }),
+      screen.getAllByRole("checkbox", { name: /Reverse axis direction/ }),
     ).toHaveLength(2);
   });
 
@@ -294,7 +219,7 @@ describe("DatasetPreviewPlot", () => {
       document.querySelector(".datasetPreviewPlotArea").contains(strip),
     ).toBe(false);
     expect(strip.parentElement).toHaveClass("isPinnedLeft");
-    expect(strip).toHaveStyle({ width: "96px" });
+    expect(strip).toHaveStyle({ width: "88px" });
   });
 
   it("pins a stack's shared axis below the scroller", async () => {
@@ -302,7 +227,7 @@ describe("DatasetPreviewPlot", () => {
     await plotted();
     const strip = document.querySelector(".pinnedAxis");
     expect(strip.parentElement).toHaveClass("isPinnedBelow");
-    expect(strip).toHaveStyle({ height: "76px" });
+    expect(strip).toHaveStyle({ height: "68px" });
   });
 
   it("names a record of many casts in a header row above the figure", async () => {
@@ -313,14 +238,27 @@ describe("DatasetPreviewPlot", () => {
     ).toBeInTheDocument();
   });
 
-  it("offers no layout for a record of one profile, its link's included", async () => {
-    open("/?playout=color");
-    const plot = await plotted();
-    expect(screen.queryByText("Layout")).not.toBeInTheDocument();
-    expect(plot).toHaveAttribute("data-hovermode", "y unified"); // still panels
+  it("names the header's record by the cf_role of the column holding it", async () => {
+    open(
+      "/",
+      { ...STATION, timeseries_id_variable: "station" },
+      {
+        ...TABLE,
+        columnNames: [...TABLE.columnNames, "station"],
+        columnTypes: [...TABLE.columnTypes, "String"],
+        columnUnits: [...TABLE.columnUnits, null],
+        rows: TABLE.rows.map((row) => [...row, "record-1"]),
+      },
+    );
+    await plotted();
+    expect(
+      screen.getByRole("heading", {
+        name: "station (timeseries_id): record-1",
+      }),
+    ).toBeInTheDocument();
   });
 
-  it("draws every profile in the colour plot, so it has no cast slider", async () => {
+  it("opens a record of many casts as a section, with a cast slider", async () => {
     global.fetch = vi.fn(() =>
       Promise.resolve({
         ok: true,
@@ -333,30 +271,16 @@ describe("DatasetPreviewPlot", () => {
           }),
       }),
     );
-    const user = open("/", STATION);
-    await plotted();
+    open("/", STATION);
+    const plot = await plotted();
+    expect(plot).toHaveAttribute("data-hovermode", "x");
+    expect(rowCaptioned("X axis")).toHaveTextContent("time");
+    expect(rowCaptioned("Y axis")).toHaveTextContent("depth");
+    expect(rowCaptioned("Color by")).toHaveTextContent("temperature");
     expect(
       await screen.findByRole("button", { name: "Previous profile" }),
     ).toBeInTheDocument();
-
-    const layout = screen.getByTestId("preview-layout-toggle");
-    expect(screen.getByRole("button", { name: "Panels" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    await user.click(screen.getByRole("button", { name: "Color plot" }));
-    expect(layout).toContainElement(
-      screen.getByRole("button", { name: "Color plot", pressed: true }),
-    );
-
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("button", { name: "Previous profile" }),
-      ).not.toBeInTheDocument(),
-    );
-    expect(
-      screen.getByRole("heading", { name: "Profile: record-1" }),
-    ).toBeInTheDocument();
+    expect(screen.queryByText("Layout")).not.toBeInTheDocument();
   });
 
   it("draws no header row for a record holding a single cast", async () => {
@@ -365,7 +289,7 @@ describe("DatasetPreviewPlot", () => {
     expect(screen.queryByText("Profile: record-1")).not.toBeInTheDocument();
   });
 
-  it("opens the settings from a gear on a phone, over the plot", async () => {
+  it("opens the settings from the corner's gear on a phone, over the plot", async () => {
     setViewportWidth(MOBILE_WIDTH);
     const user = open();
     await plotted();
@@ -387,26 +311,37 @@ describe("DatasetPreviewPlot", () => {
         screen.queryByRole("dialog", { name: "Plot settings" }),
       ).toBeNull(),
     );
-    expect(gear).toHaveFocus();
+    await waitFor(() => expect(gear).toHaveFocus());
   });
 
-  it("lets a finger scroll the plot rather than zoom it", async () => {
+  it("lets a finger pan the plot, with the pan tool kept to return to", async () => {
     setTouchScreen(true);
     open();
     const plot = await plotted();
-    expect(plot).toHaveAttribute("data-dragmode", "false");
+    expect(plot).toHaveAttribute("data-dragmode", "pan");
+    expect(plot.dataset.removedButtons.split(" ")).not.toContain("pan2d");
     // No hover to reveal the toolbar, which is where zooming went.
     expect(plot).toHaveAttribute("data-modebar", "true");
   });
 
-  it("keeps drag-to-zoom and a hover toolbar for a mouse", async () => {
+  it("describes the figure to a screen reader and points to the table", async () => {
+    open();
+    await plotted();
+    expect(
+      screen.getByRole("figure", { name: /^Plot of .+ against .+Table view/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps drag-to-zoom for a mouse, with the toolbar always shown", async () => {
     open();
     const plot = await plotted();
     expect(plot).toHaveAttribute("data-dragmode", "zoom");
-    expect(plot).toHaveAttribute("data-modebar", "hover");
+    expect(plot.dataset.removedButtons.split(" ")).toContain("pan2d");
+    // Export and the help live in it: a hover-only toolbar hid both.
+    expect(plot).toHaveAttribute("data-modebar", "true");
   });
 
-  it("names the record above the plot on a phone, not inside the figure", async () => {
+  it("names the record above the plot on a tablet, not inside the figure", async () => {
     const table = {
       ...TABLE,
       columnNames: [...TABLE.columnNames, "cast"],
@@ -421,21 +356,94 @@ describe("DatasetPreviewPlot", () => {
       ],
       rows: TABLE.rows.map((row) => [...row, "cast-7"]),
     };
-    setViewportWidth(MOBILE_WIDTH);
+    setViewportWidth(TABLET_WIDTH);
     open("/", DATASET, table);
     await plotted();
     expect(
-      screen.getByRole("heading", { name: "Cast: cast-7" }),
+      screen.getByRole("heading", { name: "Cast (profile_id): cast-7" }),
     ).toBeInTheDocument();
+  });
+
+  it("puts a phone's gear in a bar along the bottom, leaving no row above the plot", async () => {
+    setViewportWidth(MOBILE_WIDTH);
+    open();
+    await plotted();
+    const gear = screen.getByRole("button", { name: "Plot settings" });
+    expect(gear.closest(".previewBottomBar")).not.toBeNull();
+    expect(gear).toHaveTextContent("Settings");
+    expect(document.querySelector(".previewPlotTools")).toBeNull();
+    expect(document.querySelector(".previewProfileHeader")).toBeNull();
+  });
+
+  it("keeps a tablet's gear in a row above the plot", async () => {
+    setViewportWidth(TABLET_WIDTH);
+    open();
+    await plotted();
+    const gear = screen.getByRole("button", { name: "Plot settings" });
+    expect(gear.closest(".previewPlotTools")).not.toBeNull();
+  });
+
+  it("opens a variable list on touch without the keyboard, and searches only when asked", async () => {
+    setTouchScreen(true);
+    const user = open();
+    await plotted();
+    await user.click(variableSearch());
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    expect(variableSearch()).toHaveAttribute("inputmode", "none");
+
+    await user.click(screen.getByRole("button", { name: "Search variables" }));
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    expect(variableSearch()).toHaveFocus();
+    expect(variableSearch()).not.toHaveAttribute("inputmode", "none");
+    expect(
+      screen.queryByRole("button", { name: "Search variables" }),
+    ).toBeNull();
+
+    await user.keyboard("sal");
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(screen.getByRole("option")).toHaveTextContent("salinity");
+  });
+
+  it("keeps the touch list open while several variables are picked", async () => {
+    setTouchScreen(true);
+    const user = open();
+    await plotted();
+    await user.click(variableSearch());
+    await user.click(screen.getByRole("option", { name: /salinity/ }));
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+  });
+
+  it("offers no search button with a mouse, where typing is the search", async () => {
+    const user = open();
+    await plotted();
+    await user.click(variableSearch());
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Search variables" }),
+    ).toBeNull();
+  });
+
+  it("has no gear beside the settings pane", async () => {
+    open();
+    await plotted();
+    expect(screen.queryByRole("button", { name: "Plot settings" })).toBeNull();
   });
 
   it("lets only one axis hold several variables", async () => {
     const user = open("/?pvars=temperature,salinity");
     await waitFor(() => expect(traceCount()).toBe(2));
+    const pills = (caption) =>
+      rowCaptioned(caption).querySelectorAll(".variableSelect__multi-value");
+    const offersAdd = (caption) =>
+      within(rowCaptioned(caption)).queryByText("Add variable") !== null;
+    expect(pills("Y axis")).toHaveLength(1);
+    expect(offersAdd("X axis")).toBe(true);
+    expect(offersAdd("Y axis")).toBe(false);
+    expect(offersAdd("Color by")).toBe(false);
 
     // X holds two, so picking on Y replaces its one variable.
     await user.click(variableSearch("Y axis"));
-    await user.click(screen.getByRole("option", { name: "time ( UTC )" }));
+    await user.click(screen.getByRole("option", { name: "time (UTC)" }));
 
     await waitFor(() =>
       expect(rowCaptioned("Y axis")).toHaveTextContent("time"),
@@ -446,6 +454,59 @@ describe("DatasetPreviewPlot", () => {
     expect(rowCaptioned("X axis")).toHaveTextContent("salinity");
   });
 
+  it("links the plot to ERDDAP's Make A Graph from the header", async () => {
+    const user = open(
+      "/",
+      DATASET,
+      TABLE,
+      undefined,
+      "https://erddap.example/erddap/tabledap/d1.json?&p=~%22r%22",
+    );
+    await plotted();
+    await user.click(
+      screen.getByRole("button", { name: "Open this plot in ERDDAP" }),
+    );
+    const list = await screen.findByRole("list", { name: "Open in ERDDAP" });
+    expect(
+      within(list).getByRole("link", { name: "This plot" }),
+    ).toHaveAttribute(
+      "href",
+      "https://erddap.example/erddap/tabledap/d1.graph?temperature,depth" +
+        "&p=~%22r%22&.draw=linesAndMarkers&.yRange=%7C%7Cfalse%7C",
+    );
+  });
+
+  it("lists one ERDDAP link per panel, named by its variable", async () => {
+    const user = open(
+      "/?pvars=temperature,salinity",
+      DATASET,
+      TABLE,
+      undefined,
+      "https://erddap.example/erddap/tabledap/d1.json?&p=~%22r%22",
+    );
+    await waitFor(() => expect(traceCount()).toBe(2));
+    await user.click(
+      screen.getByRole("button", { name: "Open this plot in ERDDAP" }),
+    );
+    const list = await screen.findByRole("list", { name: "Open in ERDDAP" });
+    const links = within(list).getAllByRole("link");
+    expect(links.map((link) => link.textContent)).toEqual([
+      "temperature",
+      "salinity",
+    ]);
+    expect(links[1].getAttribute("href")).toContain(
+      "/tabledap/d1.graph?salinity,depth&",
+    );
+  });
+
+  it("offers no ERDDAP graph without the request the rows came from", async () => {
+    open();
+    await plotted();
+    expect(
+      screen.queryByRole("button", { name: "Open this plot in ERDDAP" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("repeats every panel once per colour column, each with its own legend", async () => {
     open("/?pz=salinity,time&pmode=markers");
     await waitFor(() => expect(traceCount()).toBe(2));
@@ -453,28 +514,35 @@ describe("DatasetPreviewPlot", () => {
       [...document.querySelectorAll(".colorScaleLegendLabel")].map(
         (label) => label.textContent,
       ),
-    ).toEqual(["salinity ( PSU )", "time ( UTC )"]);
+    ).toEqual(["salinity (PSU)", "time (UTC)"]);
   });
 
   it("captions the colour scales once, with one picker each until shared", async () => {
     const user = open("/?pz=salinity,time&pmode=markers");
     await waitFor(() => expect(traceCount()).toBe(2));
+    await user.click(screen.getByRole("button", { name: "More options" }));
     expect(screen.getAllByText("Color scale")).toHaveLength(1);
     const row = rowCaptioned("Color scale");
     expect(row.querySelectorAll(".colorScaleItem")).toHaveLength(2);
 
-    await user.click(within(row).getByRole("button", { name: "Shared" }));
+    await user.click(within(row).getByRole("radio", { name: "Shared" }));
     await waitFor(() =>
       expect(row.querySelectorAll(".colorScaleItem")).toHaveLength(0),
     );
     expect(row.querySelectorAll(".colorScaleChip").length).toBeGreaterThan(0);
   });
 
+  it("offers no panel direction control", async () => {
+    open("/?pz=salinity,time&pmode=markers");
+    await waitFor(() => expect(traceCount()).toBe(2));
+    expect(screen.queryByText("Panels")).not.toBeInTheDocument();
+  });
+
   it("moves the panels to the other axis when it takes a second variable", async () => {
     const user = open();
     await plotted();
     await user.click(variableSearch("Y axis"));
-    await user.click(screen.getByRole("option", { name: "salinity ( PSU )" }));
+    await user.click(screen.getByRole("option", { name: "salinity (PSU)" }));
 
     await waitFor(() => expect(traceCount()).toBe(2));
     expect(rowCaptioned("Y axis")).toHaveTextContent("depth");
@@ -486,11 +554,11 @@ describe("DatasetPreviewPlot", () => {
     const user = open();
     await plotted();
     await user.click(variableSearch());
-    await user.click(screen.getByRole("option", { name: "salinity ( PSU )" }));
+    await user.click(screen.getByRole("option", { name: "salinity (PSU)" }));
     await waitFor(() => expect(traceCount()).toBe(2));
   });
 
-  it("tags the variables the record leaves empty, in their usual place", async () => {
+  it("tags the variables the record leaves empty and lists them last", async () => {
     const user = open("/", DATASET, {
       ...TABLE,
       columnNames: [...TABLE.columnNames, "oxygen"],
@@ -501,8 +569,12 @@ describe("DatasetPreviewPlot", () => {
     await plotted();
     await user.click(variableSearch());
     expect(
-      screen.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(["salinity ( PSU )", "oxygen ( ml/l )no data", "time ( UTC )"]);
+      screen
+        .getAllByRole("option")
+        .map((option) => option.getAttribute("aria-label")),
+    ).toEqual(["salinity (PSU)", "time (UTC)", "oxygen (ml/l), no data"]);
+    expect(screen.getByText("no data")).toBeInTheDocument();
+    expect(document.querySelectorAll(".variableSelect__group")).toHaveLength(2);
   });
 
   it("shows a removable pill per picked variable", async () => {
@@ -550,12 +622,27 @@ describe("DatasetPreviewPlot", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("lists each variable as its column name, then its unit and long_name", async () => {
+    const user = open("/", DATASET, {
+      ...TABLE,
+      columnMeta: [null, null, { long_name: "Sea Water Salinity" }, null],
+    });
+    await plotted();
+    await user.click(variableSearch());
+    const option = screen.getByRole("option", {
+      name: "salinity (PSU) Sea Water Salinity",
+    });
+    expect(within(option).getByText("salinity")).toHaveClass(
+      "variableOptionColumn",
+    );
+  });
+
   it("filters the variable list by what is typed", async () => {
     const user = open("/?pvars=temperature");
     await plotted();
     await user.type(variableSearch(), "sal");
     expect(
-      screen.getByRole("option", { name: "salinity ( PSU )" }),
+      screen.getByRole("option", { name: "salinity (PSU)" }),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("option", { name: /^time/ }),
@@ -576,27 +663,24 @@ describe("DatasetPreviewPlot", () => {
     expect(screen.queryByTestId("plotly")).not.toBeInTheDocument();
   });
 
-  it("switches the mode every panel is drawn in with one click", async () => {
+  it("switches the mode every panel is drawn in from its menu", async () => {
     const user = open();
     await plotted();
-    expect(
-      screen.getByRole("button", { name: "Markers + Line" }),
-    ).toHaveAttribute("aria-pressed", "true");
-    await user.click(screen.getByRole("button", { name: "Markers" }));
+    await user.click(screen.getByRole("button", { name: "Markers + Line" }));
+    await user.click(screen.getByRole("menuitemradio", { name: "Markers" }));
     expect(screen.getByRole("button", { name: "Markers" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
+      "aria-haspopup",
     );
     expect(
-      screen.getByRole("button", { name: "Markers + Line" }),
-    ).toHaveAttribute("aria-pressed", "false");
+      screen.queryByRole("button", { name: "Markers + Line" }),
+    ).not.toBeInTheDocument();
   });
 
   it("resets every plot setting and rename, disabled until there is one", async () => {
     const user = open("/?pz=salinity&pmode=lines");
     await plotted();
     await user.click(screen.getByRole("button", { name: "More options" }));
-    await user.type(screen.getByLabelText("temperature ( degree_C )"), "Temp");
+    await user.type(screen.getByLabelText("temperature (degree_C)"), "Temp");
 
     await user.click(screen.getByRole("button", { name: "Reset plot" }));
 
@@ -605,16 +689,17 @@ describe("DatasetPreviewPlot", () => {
     );
     expect(
       screen.getByRole("button", { name: "Markers + Line" }),
-    ).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByLabelText("temperature ( degree_C )")).toHaveValue("");
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("temperature (degree_C)")).toHaveValue("");
     expect(screen.getByRole("button", { name: "Reset plot" })).toBeDisabled();
   });
 
   it("reveals the colour scale once a colour column is picked", async () => {
     const user = open();
     await plotted();
+    await user.click(screen.getByRole("button", { name: "More options" }));
     await user.click(variableSearch("Color by"));
-    await user.click(screen.getByRole("option", { name: "salinity ( PSU )" }));
+    await user.click(screen.getByRole("option", { name: "salinity (PSU)" }));
     await waitFor(() =>
       expect(screen.getByText("Color scale")).toBeInTheDocument(),
     );
@@ -622,6 +707,8 @@ describe("DatasetPreviewPlot", () => {
 
   it("turns the colour column back off from its pill", async () => {
     const user = open("/?pz=salinity");
+    await plotted();
+    await user.click(screen.getByRole("button", { name: "More options" }));
     await waitFor(() =>
       expect(screen.getByText("Color scale")).toBeInTheDocument(),
     );
@@ -638,7 +725,7 @@ describe("DatasetPreviewPlot", () => {
     const user = open();
     await plotted();
     await user.click(variableSearch("Color by"));
-    await user.click(screen.getByRole("option", { name: "salinity ( PSU )" }));
+    await user.click(screen.getByRole("option", { name: "salinity (PSU)" }));
 
     const legend = await waitFor(() => {
       const found = document.querySelector(".colorScaleLegend");
@@ -657,17 +744,15 @@ describe("DatasetPreviewPlot", () => {
     const user = open();
     await plotted();
     await user.click(screen.getByRole("button", { name: "More options" }));
-    await user.type(screen.getByLabelText("temperature ( degree_C )"), "Temp");
+    await user.type(screen.getByLabelText("temperature (degree_C)"), "Temp");
 
-    await user.click(screen.getByRole("button", { name: "Table" }));
-    await user.click(screen.getByRole("button", { name: "Plot" }));
+    await user.click(screen.getByRole("radio", { name: "Table" }));
+    await user.click(screen.getByRole("radio", { name: "Plot" }));
     await plotted();
     await user.click(screen.getByRole("button", { name: "More options" }));
 
     // Held by the provider, which outlives the component that was unmounted.
-    expect(screen.getByLabelText("temperature ( degree_C )")).toHaveValue(
-      "Temp",
-    );
+    expect(screen.getByLabelText("temperature (degree_C)")).toHaveValue("Temp");
   });
 
   it("collapses the settings pane and expands it again", async () => {
@@ -698,8 +783,8 @@ describe("DatasetPreviewPlot", () => {
       screen.getByRole("button", { name: "Hide the plot settings panel" }),
     );
 
-    await user.click(screen.getByRole("button", { name: "Table" }));
-    await user.click(screen.getByRole("button", { name: "Plot" }));
+    await user.click(screen.getByRole("radio", { name: "Table" }));
+    await user.click(screen.getByRole("radio", { name: "Plot" }));
     await plotted();
 
     expect(
@@ -713,5 +798,37 @@ describe("DatasetPreviewPlot", () => {
     expect(screen.getByText("Plot type")).toBeVisible();
     expect(screen.getByRole("separator")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Plot settings" })).toBeNull();
+  });
+});
+
+describe("a window of the record", () => {
+  const TIMESERIES = { ...DATASET, cdm_data_type: "TimeSeries" };
+  const PARTIAL = { rowCount: 2, totalRowCount: 26131 };
+  const search = () => new URLSearchParams(window.location.search);
+
+  it("pages back from above the plot", async () => {
+    const user = open("/", TIMESERIES, TABLE, PARTIAL);
+    await plotted();
+    await user.click(screen.getByRole("button", { name: "Earlier" }));
+    expect(search().get("pbefore")).toBe("2024-01-01T00:00:00.000Z");
+  });
+
+  it("sets the row count in the parameters pane, writing only a non-default one", async () => {
+    const user = open("/", TIMESERIES, TABLE, PARTIAL);
+    await plotted();
+    const rows = within(screen.getByTestId("preview-row-limit"));
+    await user.click(rows.getByRole("radio", { name: "20,000" }));
+    expect(search().get("prows")).toBe("20000");
+    await user.click(rows.getByRole("radio", { name: "5,000" }));
+    expect(search().get("prows")).toBeNull();
+  });
+
+  it("offers neither when the rows are the whole record", async () => {
+    open("/", TIMESERIES, TABLE, { rowCount: 2, totalRowCount: 2 });
+    await plotted();
+    expect(
+      screen.queryByRole("button", { name: "Earlier" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("preview-row-limit")).not.toBeInTheDocument();
   });
 });

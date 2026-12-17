@@ -10,10 +10,14 @@ export const RECORD_PARAM = "preview";
 // is drawn — see the /preview `at` parameter.
 export const STEP_PARAM = "pstep";
 
-// Read by SelectionProvider too: the colour plot fetches every profile in the
-// window instead of the stepped one — see the /preview `allProfiles` parameter.
-export const LAYOUT_PARAM = "playout";
-export const COLOR_LAYOUT = "color";
+// How many rows /preview draws (see its `limit`), and the instant its window
+// ends at instead of the record's newest row (its `before`). Read by
+// SelectionProvider, because they change what is fetched.
+export const ROWS_PARAM = "prows";
+export const DEFAULT_ROW_LIMIT = 5000;
+// The API's own ceiling; past 10k drawn points the plot switches to WebGL.
+export const ROW_LIMITS = [DEFAULT_ROW_LIMIT, 20000, 50000];
+export const BEFORE_PARAM = "pbefore";
 
 // `YYYY-MM-DD~YYYY-MM-DD` (inclusive UTC days), set when a trajectory pass is
 // plotted. Absent means the record's most recent data.
@@ -26,6 +30,16 @@ export const TAB_PARAM = "tab";
 // `1` when the sidebar card (the list or a dataset page) is widened over the
 // map; absent is the sidebar.
 export const WIDE_PARAM = "wide";
+
+// `1` when the dataset page is minimized to its map card (DatasetMapCard);
+// absent is the page shown in the sidebar.
+export const MINIMIZED_PARAM = "min";
+
+// Anything else in the address reads as the default, not as a request for it.
+export function parseRowLimit(value) {
+  const limit = Number(value);
+  return ROW_LIMITS.includes(limit) ? limit : DEFAULT_ROW_LIMIT;
+}
 
 export function parsePeriod(value) {
   const [start, end] = (value || "").split("~");
@@ -56,24 +70,16 @@ export function parsePeriod(value) {
 //                                  one was doing)
 //   pzscale  retired single scale, read as the first `pz` column's
 //            `pzscales` entry until the next scale or colour write
-//   playout  color                 (default: one panel per variable against a
-//                                  shared axis; `color` draws the same X and Y
-//                                  in every panel, one panel per `pvars`
-//                                  variable, each shaded by that variable)
-//   pcx      the colour plot's X, comma-separated; several make a grid
-//                                  (default: time / track, per type)
-//   pcy      the colour plot's Y, comma-separated
-//                                  (default: depth, else a measurement)
-//   pzscales the scale per colour variable, in either layout,
+//   pzscales the scale per colour variable,
 //            `column~Scale` comma-separated
 //                                  (default: its own colorBarPalette, else
 //                                  Viridis — and never a rainbow)
 //   pzshare  1: every colour variable in the first one's scale
 //                                  (default: each in its own)
 //   pstack   1: the panel variables on ONE plot, each on its own axis in its
-//            line's colour     (default: one panel per variable; ignored by
-//                                  the colour plot, and drops `pz` and every
-//                                  shared axis but the first while set)
+//            line's colour     (default: one panel per variable; drops `pz`
+//                                  and every shared axis but the first while
+//                                  set)
 //   pyflip   the columns whose Y axis is drawn opposite to its default,
 //            comma-separated       (default: none; a depth or pressure on Y
 //                                  is drawn downwards)
@@ -82,6 +88,10 @@ export function parsePeriod(value) {
 //                                  (default: none, meaning the window
 //                                  /preview returns on its own — every profile
 //                                  in the tail of the record at once)
+//   prows    how many rows are fetched, one of ROW_LIMITS
+//                                  (default: DEFAULT_ROW_LIMIT)
+//   pbefore  the instant the fetched window ends at, exclusive
+//                                  (default: none, the record's newest row)
 //   pmapz    the column colouring the map view's markers
 //                                  (default: the first panel variable)
 //   pdepth   the depth a TrajectoryProfile's map markers are coloured at
@@ -95,14 +105,13 @@ export const PLOT_PARAMS = [
   "pcolors",
   "pz",
   "pzscale",
-  LAYOUT_PARAM,
-  "pcx",
-  "pcy",
   "pzscales",
   "pzshare",
   "pstack",
   "pyflip",
   STEP_PARAM,
+  ROWS_PARAM,
+  BEFORE_PARAM,
   "pmapz",
   "pdepth",
 ];

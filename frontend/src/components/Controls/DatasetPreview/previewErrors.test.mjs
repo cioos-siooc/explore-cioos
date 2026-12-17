@@ -17,6 +17,11 @@ test("each code the route sends is carried through", () => {
     ],
     [404, { error: "NO_DATA" }, PREVIEW_ERROR.NO_DATA],
     [502, { error: "ERDDAP_UNAVAILABLE" }, PREVIEW_ERROR.ERDDAP_UNAVAILABLE],
+    [
+      502,
+      { error: "ERDDAP_RESPONSE_TOO_LARGE" },
+      PREVIEW_ERROR.ERDDAP_RESPONSE_TOO_LARGE,
+    ],
   ];
   cases.forEach(([status, body, code]) => {
     assert.equal(previewErrorFrom(status, body).code, code, body.error);
@@ -35,6 +40,16 @@ test("the upstream status rides along when the route reports one", () => {
       .upstreamStatus,
     null,
   );
+});
+
+test("the failed ERDDAP request rides along so it can be linked", () => {
+  const url = "https://erddap.example.com/erddap/tabledap/d1.json?&id=~%22a%22";
+  assert.equal(
+    previewErrorFrom(502, { error: "ERDDAP_UNAVAILABLE", erddapQuery: url })
+      .erddapQuery,
+    url,
+  );
+  assert.equal(previewErrorFrom(503, null).erddapQuery, null);
 });
 
 test("a 5xx nobody wrote a body for is still an outage", () => {

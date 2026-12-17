@@ -1,9 +1,14 @@
+import { MESH, NODES } from "./src/components/ui/spinnerMark.js";
+import en from "./src/locales/en/translation.json" with { type: "json" };
+import fr from "./src/locales/fr/translation.json" with { type: "json" };
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
+import optimizeLocales from "@react-aria/optimize-locales-plugin";
 import { visualizer } from "rollup-plugin-visualizer";
 import { sentryVitePlugin } from "@sentry/vite-plugin";
 import { fileURLToPath } from "node:url";
 import { availableParallelism } from "node:os";
+import { execSync } from "node:child_process";
 
 // The frontend image builds from the repo root to reach these.
 const harvestDocs = fileURLToPath(
@@ -14,6 +19,16 @@ const harvestDocs = fileURLToPath(
 // traces we never register. Bundled from source, that require becomes a global
 // stylesheet on chunk load, and its `.maplibregl-map { position: relative }`
 // collapses the app's map to zero height.
+// Deploys name the build through SENTRY_RELEASE; a local build has only git.
+function localRelease() {
+  try {
+    const sha = execSync("git rev-parse --short HEAD", { stdio: "pipe" });
+    return `dev-${sha.toString().trim()}`;
+  } catch {
+    return "";
+  }
+}
+
 const dropPlotlyMaplibreCss = {
   name: "drop-plotly-maplibre-css",
   enforce: "pre",
@@ -24,6 +39,27 @@ const dropPlotlyMaplibreCss = {
   },
 };
 
+const spinnerPaths = [
+  `<path class="cioosSpinnerMesh" d="${MESH}"/>`,
+  ...NODES.map(
+    ({ d, delay }) =>
+      `<path class="cioosSpinnerNode" d="${d}" style="--cioos-node-delay:${delay}"/>`,
+  ),
+].join("");
+
+function startupText(locale) {
+  return {
+    brandName: locale.brandName,
+    brandFullName: locale.brandFullName,
+    activities: [
+      locale.mapUpdatingText,
+      locale.legendLoadingText,
+      locale.activityDatasetsText,
+      locale.activityCatalogText,
+    ],
+  };
+}
+
 export default defineConfig(({ mode }) => {
   // Deploy contract: plain env vars (Docker build args) read as process.env.*.
   const env = { ...loadEnv(mode, process.cwd(), ""), ...process.env };
@@ -32,9 +68,40 @@ export default defineConfig(({ mode }) => {
     // Absolute, or on deep routes the SPA fallback serves index.html for the
     // misresolved bundle and the app never boots on reload.
     base: env.BASE_URL || "/",
+    // e2e/in-container.sh shares node_modules; a shared cache would serve the
+    // container's /work paths to the host's dev server.
+    cacheDir: env.VITE_CACHE_DIR || "node_modules/.vite",
     plugins: [
       react(),
+      {
+        name: "explorer-startup",
+        transformIndexHtml(html) {
+          const labels = { en: startupText(en), fr: startupText(fr) };
+          return {
+            html: html
+              .replace("__SPINNER_PATHS__", spinnerPaths)
+              .replace("__STARTUP_TEXT__", () =>
+                JSON.stringify(labels).replaceAll("<", "\\u003c"),
+              ),
+            tags: [
+              {
+                tag: "meta",
+                attrs: {
+                  name: "catalog-url",
+                  content: `${env.API_URL}/datasets`,
+                },
+                injectTo: "head",
+              },
+            ],
+          };
+        },
+      },
       dropPlotlyMaplibreCss,
+      // react-aria bundles UI strings for ~34 locales; the app speaks two.
+      {
+        ...optimizeLocales.vite({ locales: ["en", "fr"] }),
+        enforce: "pre",
+      },
       process.env.ANALYZE &&
         visualizer({ filename: "dist/stats.html", open: true, gzipSize: true }),
       env.SENTRY_AUTH_TOKEN &&
@@ -56,6 +123,17 @@ export default defineConfig(({ mode }) => {
       ),
       "process.env.ENVIRONMENT": JSON.stringify(env.ENVIRONMENT),
       "process.env.SENTRY_RELEASE": JSON.stringify(env.SENTRY_RELEASE),
+      // || "": Vitest assigns define{} onto the real process.env, which turns
+      // an unset value into the truthy string "undefined".
+      "process.env.PLAUSIBLE_URL": JSON.stringify(env.PLAUSIBLE_URL || ""),
+      "process.env.PLAUSIBLE_DOMAIN": JSON.stringify(
+        env.PLAUSIBLE_DOMAIN || "",
+      ),
+      "process.env.MATOMO_URL": JSON.stringify(env.MATOMO_URL || ""),
+      "process.env.MATOMO_SITE_ID": JSON.stringify(env.MATOMO_SITE_ID || ""),
+      "process.env.APP_RELEASE": JSON.stringify(
+        env.SENTRY_RELEASE || localRelease(),
+      ),
     },
     server: {
       port: 8000,

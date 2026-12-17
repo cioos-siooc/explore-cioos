@@ -2,30 +2,24 @@ import * as React from "react";
 import { Suspense, lazy, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-import Skeleton, { SkeletonGroup } from "../../ui/Skeleton.jsx";
 import DatasetPreviewTable from "../DatasetPreviewTable/DatasetPreviewTable.jsx";
+import useMediaQuery, {
+  MOBILE_QUERY,
+} from "../../../state/ui/useMediaQuery.js";
 import { usePreviewPlot } from "./PreviewPlotProvider.jsx";
+import PreviewWindowPager from "./PreviewWindowPager.jsx";
 import { plotBlockerFor, PLOT_BLOCKED } from "./previewFacetPlan.js";
 import { PREVIEW_ERROR } from "./previewErrors.js";
+import { ROW_LIMITS } from "../../../state/selection/previewParams.js";
+import {
+  PlotErrorBoundary,
+  PreviewFailure,
+  PreviewLoading,
+} from "./PreviewStatus.jsx";
 
 // Lazy so the ~1 MB Plotly chunk only downloads when a plot is actually shown.
 const DatasetPreviewPlot = lazy(
   () => import("../DatasetPreviewPlot/DatasetPreviewPlot.jsx"),
-);
-
-const plotSkeleton = (
-  <SkeletonGroup className="datasetPreviewPlotLoading">
-    <Skeleton radius="var(--cioos-radius)" />
-  </SkeletonGroup>
-);
-
-// A header row and a few body rows, four columns wide.
-const tableSkeleton = (
-  <SkeletonGroup className="datasetPreviewTableSkeleton">
-    {Array.from({ length: 36 }, (_, i) => (
-      <Skeleton key={i} height={i < 4 ? "1.2em" : undefined} />
-    ))}
-  </SkeletonGroup>
 );
 
 // What each refusal reads as, and what the axis search was looking for. The
@@ -43,11 +37,16 @@ const WANTED_LABELS = {
   track: "datasetPreviewPlotWantedTrack",
   measurement: "datasetPreviewPlotWantedMeasurement",
 };
-// Only the outage suggests trying again — the other three do not get better by
-// waiting.
+// Only the outage and a lost connection suggest trying again, so only they get
+// a Retry — the others do not get better by waiting.
+const RETRYABLE = new Set([
+  PREVIEW_ERROR.ERDDAP_UNAVAILABLE,
+  PREVIEW_ERROR.NETWORK,
+]);
 const PREVIEW_ERROR_MESSAGES = {
   [PREVIEW_ERROR.NO_DATA]: "datasetPreviewErrorNoData",
   [PREVIEW_ERROR.ERDDAP_UNAVAILABLE]: "datasetPreviewErrorUnavailable",
+  [PREVIEW_ERROR.ERDDAP_RESPONSE_TOO_LARGE]: "datasetPreviewErrorTooLarge",
   [PREVIEW_ERROR.NO_RECORD_ID_VARIABLE]: "datasetPreviewErrorNoRecordId",
   [PREVIEW_ERROR.RECORD_NOT_FOUND]: "datasetPreviewErrorNotFound",
   [PREVIEW_ERROR.NETWORK]: "datasetPreviewErrorNetwork",
@@ -88,10 +87,24 @@ export default function PreviewBody({
   datasetPreview,
   rows,
   previewError,
+  previewQuery,
+  retryPreview,
 }) {
-  const { t } = useTranslation();
-  const { selectedVis, plan, inspectDataset, variables, plotData } =
-    usePreviewPlot();
+  const { t, i18n } = useTranslation();
+  // A phone pages the window from the dialog's header instead.
+  const mobile = useMediaQuery(MOBILE_QUERY);
+  const {
+    selectedVis,
+    plan,
+    inspectDataset,
+    inspectRecordID,
+    variables,
+    plotData,
+    profiles,
+    availableHeight,
+    rowLimit,
+    setRowLimit,
+  } = usePreviewPlot();
 
   // Two records of the same cdm_data_type genuinely differ here — one publisher
   // declares the coordinate metadata and the next does not — so the message has
@@ -101,34 +114,89 @@ export default function PreviewBody({
     [plan, inspectDataset, variables, plotData],
   );
 
+  const profileStep = profiles.pending ? ["previewStepProfiles"] : [];
+
   if (recordLoading) {
-    return selectedVis === "table" ? tableSkeleton : plotSkeleton;
+    return (
+      <PreviewLoading
+        labelKeys={["previewStepRecord", ...profileStep]}
+        query={previewQuery}
+        rowLimit={rowLimit}
+      />
+    );
   }
 
   if (!datasetPreview?.table?.rows) {
+    // The settings pane that picks the row count is not shown without rows, so
+    // the way back to a window ERDDAP can answer is offered here.
+    const fewerRows =
+      previewError?.code === PREVIEW_ERROR.ERDDAP_RESPONSE_TOO_LARGE
+        ? ROW_LIMITS[ROW_LIMITS.indexOf(rowLimit) - 1]
+        : undefined;
+    let onRetry;
+    if (fewerRows) onRetry = () => setRowLimit(fewerRows);
+    else if (previewError && RETRYABLE.has(previewError.code)) {
+      onRetry = retryPreview;
+    }
     return (
-      <div className="datasetPreviewPlotBlocked">
-        <p>
-          {t(
-            (previewError && PREVIEW_ERROR_MESSAGES[previewError.code]) ||
-              "datasetPreviewNoData",
-          )}
-        </p>
-      </div>
+      <PreviewFailure
+        query={previewError?.erddapQuery}
+        onRetry={onRetry}
+        retryLabel={
+          fewerRows &&
+          t("previewLoadFewerRows", {
+            count: fewerRows,
+            rows: fewerRows.toLocaleString(i18n.language),
+          })
+        }
+        message={t(
+          (previewError && PREVIEW_ERROR_MESSAGES[previewError.code]) ||
+            "datasetPreviewNoData",
+        )}
+        detail={
+          previewError &&
+          t(
+            previewError.upstreamStatus
+              ? "datasetPreviewErrorDetailUpstream"
+              : "datasetPreviewErrorDetail",
+            {
+              code: previewError.code,
+              status: previewError.upstreamStatus,
+            },
+          )
+        }
+      />
     );
   }
 
   if (selectedVis === "table") {
-    return <DatasetPreviewTable datasetPreview={datasetPreview} data={rows} />;
+    return (
+      <>
+        {!mobile && <PreviewWindowPager />}
+        <DatasetPreviewTable
+          datasetPreview={datasetPreview}
+          data={rows}
+          variables={variables}
+          availableHeight={availableHeight}
+        />
+      </>
+    );
   }
 
   if (!plan) return plotBlocker ? <PlotBlocked blocker={plotBlocker} /> : null;
 
   return (
-    // The fallback reserves height on purpose: without it the plot mounts into
-    // a collapsed box and Plotly measures it at zero.
-    <Suspense fallback={plotSkeleton}>
-      <DatasetPreviewPlot />
-    </Suspense>
+    // Keyed so a failure on one record doesn't stick to the next. The fallback
+    // reserves height on purpose: without it the plot mounts into a collapsed
+    // box and Plotly measures it at zero.
+    <PlotErrorBoundary key={inspectRecordID}>
+      <Suspense
+        fallback={
+          <PreviewLoading labelKeys={["previewStepPlotly", ...profileStep]} />
+        }
+      >
+        <DatasetPreviewPlot />
+      </Suspense>
+    </PlotErrorBoundary>
   );
 }

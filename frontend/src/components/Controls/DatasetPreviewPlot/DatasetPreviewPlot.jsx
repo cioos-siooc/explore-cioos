@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowCounterclockwise,
-  ArrowDownUp,
   ChevronBarLeft,
   ChevronBarRight,
   ChevronDown,
@@ -11,12 +10,14 @@ import {
   Gear,
   QuestionCircle,
 } from "react-bootstrap-icons";
+import { Dropdown, DropdownButton } from "../../ui/Dropdown.jsx";
 import HelpModal from "../../ui/HelpModal.jsx";
 import Modal from "../../ui/Modal.jsx";
 import PaneDivider from "../../ui/PaneDivider.jsx";
 import SegmentedToggle from "../../ui/SegmentedToggle.jsx";
 import useElementSize from "../../ui/useElementSize.js";
 import useMediaQuery, {
+  MOBILE_QUERY,
   PREVIEW_COMPACT_QUERY,
   REDUCED_MOTION_QUERY,
   TOUCH_QUERY,
@@ -27,6 +28,7 @@ import VariableColorPicker from "./VariableColorPicker.jsx";
 import ColorScalePicker from "./ColorScalePicker.jsx";
 import ColorScaleLegend from "./ColorScaleLegend.jsx";
 import ProfileSlice from "./ProfileSlice.jsx";
+import PreviewWindowPager from "../DatasetPreview/PreviewWindowPager.jsx";
 import "./styles.css";
 
 import Plotly from "./previewPlotly.js";
@@ -35,19 +37,23 @@ import isEqual from "lodash-es/isEqual";
 
 import { labelFor, shortLabelFor } from "../DatasetPreview/previewVariables.js";
 import {
+  LABEL_FONT_PX,
+  MOBILE_LABEL_FONT_PX,
+  MOBILE_LABEL_LINES,
+} from "../DatasetPreview/previewLabelText.js";
+import {
   axisDirectionsFor,
   panelCandidatesFor,
   sharedCandidatesFor,
   COLUMNS,
-  ROWS,
 } from "../DatasetPreview/previewFacetPlan.js";
 import {
-  buildColorFigure,
   buildFigure,
   buildGridFigure,
   buildOverlayFigure,
   gridBoxFor,
   plotBoxFor,
+  idLabelFor,
   recordTitleFor,
 } from "../DatasetPreview/previewFacetFigure.js";
 import {
@@ -72,12 +78,11 @@ import {
 } from "../DatasetPreview/previewColors.js";
 import { autoScaleNameFor } from "../DatasetPreview/previewColorScales.js";
 import { POSITION_INDEX_COLUMN } from "../DatasetPreview/previewTrackIndex.js";
-import {
-  MAX_COLOR_PANELS,
-  PLOT_LAYOUTS,
-  PLOT_MODES,
-} from "../DatasetPreview/usePreviewPlotParams.js";
+import { MAX_COLOR_PANELS } from "../DatasetPreview/usePreviewPlotParams.js";
 import { usePreviewPlot } from "../DatasetPreview/PreviewPlotProvider.jsx";
+import { ROW_LIMITS } from "../../../state/selection/previewParams.js";
+import Button from "../../ui/Button.jsx";
+import { Disclosure, DisclosurePanel } from "../../ui/Disclosure.jsx";
 
 const PARAMS_PANE_ID = "datasetPreviewParamsPane";
 const SETTINGS_TITLE_ID = "datasetPreviewSettingsTitle";
@@ -123,15 +128,10 @@ export default function DatasetPreviewPlot() {
     colorCandidates,
     colorAxes,
     setColorAxes,
-    plotLayout,
-    setPlotLayout,
-    colorPlotAvailable,
+    colorBySelf,
+    setColorBySelf,
     stacked,
     setStacked,
-    colorXs,
-    setColorXs,
-    colorYs,
-    setColorYs,
     variableScales,
     setVariableScale,
     colorColumns,
@@ -141,13 +141,18 @@ export default function DatasetPreviewPlot() {
     yAxisColumns,
     reversedYAxes,
     setYAxisReversed,
+    plotModes,
     plotType,
     setPlotType,
     plotCustomized,
     resetPlot,
     profiles,
+    drawnProfileCount,
     step,
     setStep,
+    previewWindow,
+    rowLimit,
+    setRowLimit,
     customLabels,
     setCustomLabels,
     uirevision,
@@ -166,8 +171,14 @@ export default function DatasetPreviewPlot() {
   const [resizing, setResizing] = useState(false);
   // Too narrow for two panes side by side: the settings fold above the plot.
   const settingsInDialog = useMediaQuery(PREVIEW_COMPACT_QUERY);
-  // A finger's drag has to scroll the panels, not zoom them.
+  // A finger's drag pans the data, so the figure has to fit the screen: there
+  // is no drag left over to scroll it with.
   const touch = useMediaQuery(TOUCH_QUERY);
+  // A phone spends its height on the data: smaller labels, panel titles held to
+  // two lines, and no header row of the plot's own.
+  const mobile = useMediaQuery(MOBILE_QUERY);
+  const labelFont = mobile ? MOBILE_LABEL_FONT_PX : LABEL_FONT_PX;
+  const labelLines = mobile ? MOBILE_LABEL_LINES : undefined;
 
   // The plot pane's own box. Its width is what the figure is drawn to; its
   // height enters only through plotBoxFor, which can lower the ceiling that
@@ -202,28 +213,20 @@ export default function DatasetPreviewPlot() {
   // Compact, the figure is often wider than its scroller, and a title centred
   // over it would be cut off; the header row the settings gear needs holds it.
   const titleInHeader = hasProfileHeader || settingsInDialog;
-  const isColorLayout = plotLayout === "color";
-  // The colour plot draws every profile at once.
-  const showSlice = hasProfileHeader && !isColorLayout;
+  const showSlice = hasProfileHeader;
   const axisCaptionFor = (direction) =>
     direction === "horizontal"
       ? t("datasetPreviewPlotXAxis")
       : t("datasetPreviewPlotYAxis");
 
   // Several variables on both axes, or several colour columns: every
-  // combination is a panel of its own, laid out as a grid. A colour plot
-  // grids only once it has several X; more Y just stack more rows.
+  // combination is a panel of its own, laid out as a grid.
   const panelXAxes = plan.orientation === COLUMNS ? panels : sharedAxes;
   const panelYAxes = plan.orientation === COLUMNS ? sharedAxes : panels;
-  const isGrid = isColorLayout
-    ? colorXs.length > 1
-    : sharedAxes.length > 1 || colorAxes.length > 1;
-  const gridColumns = isColorLayout
-    ? colorXs.length
-    : panelXAxes.length * Math.max(colorAxes.length, 1);
-  const gridRows = isColorLayout
-    ? panels.length * colorYs.length
-    : panelYAxes.length;
+  const isGrid = sharedAxes.length > 1 || colorAxes.length > 1;
+  const colorRepeats = Math.max(colorAxes.length, 1);
+  const gridColumns = panelXAxes.length * (plan.colorRows ? 1 : colorRepeats);
+  const gridRows = panelYAxes.length * (plan.colorRows ? colorRepeats : 1);
 
   // The figure's box and the title that shapes it. One call because the three
   // have to be derived in that order — see plotBoxFor.
@@ -235,20 +238,21 @@ export default function DatasetPreviewPlot() {
       availableHeight,
       measured: plotAreaSize,
       withTitle: !titleInHeader,
+      minPanel: touch ? 0 : undefined,
+      labelFont,
     };
     if (isGrid) {
       return gridBoxFor({
         ...shared,
         columns: gridColumns,
         rows: gridRows,
-        header: !isColorLayout && colorAxes.length > 1,
-        colorbars: isColorLayout,
+        header: !plan.colorRows && colorAxes.length > 1,
+        colorbars: Boolean(plan.colorRows),
       });
     }
     return plotBoxFor({
       ...shared,
-      panelCount: isColorLayout ? gridRows : panels.length,
-      orientation: isColorLayout ? ROWS : plan.orientation,
+      panelCount: panels.length,
     });
   }, [
     plan,
@@ -258,7 +262,8 @@ export default function DatasetPreviewPlot() {
     availableHeight,
     plotAreaSize,
     titleInHeader,
-    isColorLayout,
+    touch,
+    labelFont,
     isGrid,
     gridColumns,
     gridRows,
@@ -268,8 +273,7 @@ export default function DatasetPreviewPlot() {
   // The ticks and the position labels belong to the index and to nothing else:
   // switch the axis back to longitude and they would label the wrong numbers.
   const onPositionAxis = Boolean(
-    trackIndex &&
-    (isColorLayout ? colorXs[0] : sharedAxis) === POSITION_INDEX_COLUMN,
+    trackIndex && sharedAxis === POSITION_INDEX_COLUMN,
   );
   const position = useMemo(
     () =>
@@ -286,26 +290,6 @@ export default function DatasetPreviewPlot() {
   const figure = useMemo(() => {
     if (!panels.length || !plotData) return null;
     const revision = `${inspectRecordID}|${uirevision}`;
-    if (isColorLayout) {
-      return colorXs.length && colorYs.length
-        ? buildColorFigure({
-            variablesByName,
-            panels,
-            xAxes: colorXs,
-            yAxes: colorYs,
-            data: plotData,
-            labels: customLabels,
-            scales: scalesInUse,
-            title,
-            sharedTicks: onPositionAxis ? trackIndex.ticks : null,
-            sharedText: onPositionAxis ? trackIndex.labels : null,
-            position,
-            size: { width, height },
-            uirevision: revision,
-            reversedYAxes,
-          })
-        : null;
-    }
     if (stacked) {
       return buildOverlayFigure({
         plan,
@@ -319,6 +303,7 @@ export default function DatasetPreviewPlot() {
         mode: plotType,
         sharedTicks: onPositionAxis ? trackIndex.ticks : null,
         size: { width, height },
+        labelFont,
         uirevision: revision,
         reversedYAxes,
       });
@@ -331,6 +316,7 @@ export default function DatasetPreviewPlot() {
             yAxes: panelYAxes,
             panelAxis: plan.orientation === COLUMNS ? "x" : "y",
             colorAxes,
+            colorRows: plan.colorRows,
             data: plotData,
             colors: variableColors,
             labels: customLabels,
@@ -339,6 +325,7 @@ export default function DatasetPreviewPlot() {
             scales: scalesInUse,
             position,
             size: { width, height },
+            labelFont,
             uirevision: revision,
             reversedYAxes,
           })
@@ -356,18 +343,23 @@ export default function DatasetPreviewPlot() {
       mode: plotType,
       colorAxis: colorAxes[0] ?? null,
       colorScale: scalesInUse[colorAxes[0]] ?? null,
+      colorBySelf,
+      scales: scalesInUse,
       sharedTicks: onPositionAxis ? trackIndex.ticks : null,
       sharedText: onPositionAxis ? trackIndex.labels : null,
       size: { width, height },
+      labelFont,
+      pinned: !touch,
+      labelLines,
       uirevision: revision,
       reversedYAxes,
     });
   }, [
-    isColorLayout,
+    labelFont,
+    labelLines,
+    touch,
     stacked,
     isGrid,
-    colorXs,
-    colorYs,
     panelXAxes,
     panelYAxes,
     scalesInUse,
@@ -381,6 +373,7 @@ export default function DatasetPreviewPlot() {
     title,
     plotType,
     colorAxes,
+    colorBySelf,
     onPositionAxis,
     position,
     trackIndex,
@@ -396,8 +389,10 @@ export default function DatasetPreviewPlot() {
 
   // The shared axis leaves the scroller for a strip beside it, so its scale and
   // title stay in view while the panels scroll — see previewPinnedAxis.js.
-  const pinnedOrientation = isColorLayout ? ROWS : plan.orientation;
+  const pinnedOrientation = plan.orientation;
   // A grid has no one shared axis to pin: each column and row keeps its own.
+  // Nor does a touch screen's (`pinned` false): it fits its box and never
+  // scrolls, so it keeps its axis and Plotly's automargin sizes the edge to it.
   const split = useMemo(
     () =>
       figure &&
@@ -406,24 +401,38 @@ export default function DatasetPreviewPlot() {
         : splitPinnedAxis(figure, pinnedOrientation)),
     [figure, pinnedOrientation],
   );
-  // Toolbar zoom stays available, and picking the zoom tool brings drag back.
+  // Zooming is the toolbar's; picking its zoom tool turns the drag into a box.
   const mainLayout = useMemo(
     () =>
       split && touch
-        ? { ...split.figure.layout, dragmode: false }
+        ? { ...split.figure.layout, dragmode: "pan" }
         : split?.figure.layout,
     [split, touch],
   );
   let headerTitle = "";
-  if (hasProfileHeader) {
-    headerTitle = t("previewProfileTitle", { record: inspectRecordID });
+  if (hasProfileHeader && inspectRecordID) {
+    // The record may be the station or the cast, so its role comes from the
+    // id column that holds it.
+    const recordIdVariable = plan.titleColumns
+      .map((columnName) => variablesByName.get(columnName))
+      .find(
+        (variable) =>
+          variable &&
+          plotData?.some(
+            (row) =>
+              String(row[variable.columnName]) === String(inspectRecordID),
+          ),
+      );
+    headerTitle = recordIdVariable
+      ? `${idLabelFor(recordIdVariable)}: ${inspectRecordID}`
+      : t("previewProfileTitle", { record: inspectRecordID });
   } else if (titleInHeader) {
     headerTitle = recordTitleFor({ plan, variablesByName, data: plotData });
   }
   const [pinnedView, setPinnedView] = useState(null);
   const [showInteractionHelp, setShowInteractionHelp] = useState(false);
-  // Fired after every draw and every zoom; the main Plot redraws on each render
-  // (its config is a fresh object), so an unchanged view must not re-render.
+  // Fired after every draw and every zoom, so an unchanged view must not
+  // re-render.
   const readPinnedView = useCallback(
     (_figure, graphDiv) => {
       const next = pinnedViewFor(graphDiv._fullLayout, pinnedOrientation);
@@ -434,25 +443,83 @@ export default function DatasetPreviewPlot() {
   const pinnedFigure = useMemo(
     () =>
       split && split.axis && pinnedView
-        ? pinnedAxisFigureFor(split.axis, pinnedView, pinnedOrientation)
+        ? pinnedAxisFigureFor(
+            split.axis,
+            pinnedView,
+            pinnedOrientation,
+            labelFont,
+          )
         : null,
-    [split, pinnedView, pinnedOrientation],
+    [split, pinnedView, pinnedOrientation, labelFont],
   );
-  const downloadPng = (graphDiv) => {
-    const exported = exportFigureFor({
-      data: graphDiv.data,
-      layout: graphDiv.layout,
-      pinnedAxis: split.axis,
-      orientation: pinnedOrientation,
-      colorLegend: figure.colorLegend,
-      colorLegends: figure.colorLegends,
-    });
-    Plotly.downloadImage(
-      { data: exported.data, layout: exported.layout },
-      { format: "png", width: exported.width, height: exported.height },
-    );
-  };
-  const pinnedThickness = pinnedAxisSizeFor(pinnedOrientation);
+  const downloadPng = useCallback(
+    (graphDiv) => {
+      const exported = exportFigureFor({
+        data: graphDiv.data,
+        layout: graphDiv.layout,
+        pinnedAxis: split.axis,
+        orientation: pinnedOrientation,
+        colorLegend: figure.colorLegend,
+        colorLegends: figure.colorLegends,
+        labelFont,
+      });
+      Plotly.downloadImage(
+        { data: exported.data, layout: exported.layout },
+        { format: "png", width: exported.width, height: exported.height },
+      );
+    },
+    [split, figure, pinnedOrientation, labelFont],
+  );
+  // Memoised: react-plotly.js re-plots whenever `config` changes identity, which
+  // an inline object did on every render of this component.
+  const { language } = i18n;
+  const plotConfig = useMemo(
+    () => ({
+      displaylogo: false,
+      // Always shown: export and the interaction help live in it, and a toolbar
+      // that appears only on hover hides both from anyone who has not found it.
+      displayModeBar: true,
+      // Plotly 4 defaults this on; it posts the chart to cloud.plotly.com.
+      showSendToCloud: false,
+      modeBarButtonsToRemove: [
+        "select2d",
+        "lasso2d",
+        "resetScale2d",
+        // The way back from the zoom tool to a finger's pan.
+        ...(touch ? [] : ["pan2d"]),
+        "toImage", // replaced below: it would miss the pinned axis and the colour legend
+      ],
+      modeBarButtonsToAdd: [
+        {
+          name: "downloadPlotPng",
+          title: t("datasetPreviewPlotDownloadPng"),
+          icon: Plotly.Icons.camera,
+          click: downloadPng,
+        },
+        {
+          name: "plotInteractionHelp",
+          title: t("datasetPreviewPlotInteractionHelpTitle"),
+          icon: Plotly.Icons.question,
+          click: () => setShowInteractionHelp(true),
+        },
+      ],
+      // Off: `responsive` would fight the sizes set on the Plot; useElementSize
+      // drives resizing instead.
+      responsive: false,
+      scrollZoom: true,
+      locale: language === "fr" ? "fr" : "en",
+    }),
+    [t, language, downloadPng, setShowInteractionHelp, touch],
+  );
+  // What a screen reader hears in place of the figure, and where the values are.
+  const plotSummary = t("datasetPreviewPlotSummary", {
+    variables: panels
+      .map((columnName) => shortLabelFor(variablesByName.get(columnName)))
+      .join(", "),
+    axis: shortLabelFor(variablesByName.get(sharedAxis)),
+    count: plotData?.length ?? 0,
+  });
+  const pinnedThickness = pinnedAxisSizeFor(pinnedOrientation, labelFont);
   const pinnedLeft = pinnedOrientation === COLUMNS;
 
   const labelOf = (columnName) => labelFor(variablesByName.get(columnName));
@@ -461,36 +528,18 @@ export default function DatasetPreviewPlot() {
   // Several (one per panel) and each gets its own checkbox under Labels &
   // colours instead, where every panel already has a row.
   const singleYAxis = yAxisColumns.length === 1 ? yAxisColumns[0] : null;
-  const invertYButton = singleYAxis && (
-    <button
-      type="button"
-      className="controlAction"
-      aria-pressed={reversedYAxes.has(singleYAxis)}
-      aria-label={`${t("datasetPreviewPlotInvertYAxis")}: ${labelOf(singleYAxis)}`}
-      title={t("datasetPreviewPlotInvertYAxis")}
-      onClick={() =>
-        setYAxisReversed(singleYAxis, !reversedYAxes.has(singleYAxis))
-      }
-    >
-      <ArrowDownUp size={12} aria-hidden="true" />
-    </button>
+  const reverseCheckbox = (columnName) => (
+    <label className="paneCheckbox">
+      <input
+        type="checkbox"
+        checked={reversedYAxes.has(columnName)}
+        onChange={(event) => setYAxisReversed(columnName, event.target.checked)}
+        aria-label={`${t("datasetPreviewPlotReverseAxis")}: ${labelOf(columnName)}`}
+      />
+      {t("datasetPreviewPlotReverseAxis")}
+    </label>
   );
-
-  // The colour plot's axes: several make a grid. `excluded` keeps X and Y
-  // apart.
-  const axisPicker = (label, selected, onSelect, excluded, isMulti) => (
-    <VariablePicker
-      label={label}
-      isMulti={isMulti}
-      choices={sharedCandidates.filter(
-        (variable) => !excluded.includes(variable.columnName),
-      )}
-      value={selected}
-      variablesByName={variablesByName}
-      required
-      onChange={(picked) => picked.length && onSelect(picked)}
-    />
-  );
+  const reverseAxisCheckbox = singleYAxis && reverseCheckbox(singleYAxis);
 
   const scalePicker = (columnName) => (
     <ColorScalePicker
@@ -500,11 +549,7 @@ export default function DatasetPreviewPlot() {
     />
   );
   const sharingScale = sharedColorScale && colorColumns.length > 1;
-  // The colour plot keeps each panel's own picker under More options, so
-  // here it only needs the row to share one.
-  const colorScaleRow = (isColorLayout
-    ? colorColumns.length > 1
-    : colorColumns.length > 0) && (
+  const colorScaleRow = colorColumns.length > 0 && (
     <ControlRow caption={t("datasetPreviewPlotColorScale")}>
       <span className="colorScaleStack">
         {colorColumns.length > 1 && (
@@ -524,8 +569,7 @@ export default function DatasetPreviewPlot() {
         )}
         {sharingScale || colorColumns.length === 1
           ? scalePicker(colorColumns[0])
-          : !isColorLayout &&
-            colorColumns.map((columnName) => (
+          : colorColumns.map((columnName) => (
               <span className="colorScaleItem" key={columnName}>
                 <span className="colorScaleItemName">
                   {labelOf(columnName)}
@@ -548,14 +592,7 @@ export default function DatasetPreviewPlot() {
     <div className="labelEditorRow" key={columnName}>
       <label htmlFor={`rename-${columnName}`}>{labelOf(columnName)}</label>
       <div className="labelEditorControls">
-        {index !== null && isColorLayout && !sharingScale && (
-          <ColorScalePicker
-            value={variableScales[columnName] || null}
-            autoName={autoScaleNameFor(variablesByName.get(columnName))}
-            onPick={(name) => setVariableScale(columnName, name)}
-          />
-        )}
-        {index !== null && !isColorLayout && (
+        {index !== null && (
           <VariableColorPicker
             color={variableColors[columnName] || null}
             defaultColor={
@@ -580,19 +617,9 @@ export default function DatasetPreviewPlot() {
           }
         />
       </div>
-      {!singleYAxis && yAxisColumns.includes(columnName) && (
-        <label className="labelEditorCheckbox">
-          <input
-            type="checkbox"
-            checked={reversedYAxes.has(columnName)}
-            onChange={(event) =>
-              setYAxisReversed(columnName, event.target.checked)
-            }
-            aria-label={`${t("datasetPreviewPlotInvertYAxis")}: ${labelOf(columnName)}`}
-          />
-          {t("datasetPreviewPlotInvertYAxis")}
-        </label>
-      )}
+      {!singleYAxis &&
+        yAxisColumns.includes(columnName) &&
+        reverseCheckbox(columnName)}
     </div>
   );
 
@@ -602,7 +629,7 @@ export default function DatasetPreviewPlot() {
   const sharedAxisRow = (
     <ControlRow
       caption={axisCaptionFor(directions.x)}
-      action={!sharedIsX && invertYButton}
+      action={!sharedIsX && reverseAxisCheckbox}
     >
       <VariablePicker
         label={axisCaptionFor(directions.x)}
@@ -631,7 +658,7 @@ export default function DatasetPreviewPlot() {
   const panelsRow = (
     <ControlRow
       caption={axisCaptionFor(directions.y)}
-      action={sharedIsX && invertYButton}
+      action={sharedIsX && reverseAxisCheckbox}
     >
       <VariablePicker
         label={axisCaptionFor(directions.y)}
@@ -657,145 +684,102 @@ export default function DatasetPreviewPlot() {
     ? "datasetPreviewPlotShowParams"
     : "datasetPreviewPlotHideParams";
 
-  // In the profile header when there is one, so it costs the plot no row.
-  const settingsButton = settingsInDialog && (
-    <button
-      type="button"
-      className="paneSettingsButton"
-      aria-haspopup="dialog"
-      aria-expanded={settingsOpen}
-      aria-label={t("datasetPreviewPlotSettings")}
-      title={t("datasetPreviewPlotSettings")}
-      onClick={() => setSettingsOpen(true)}
-    >
-      <Gear size={16} aria-hidden="true" />
-    </button>
-  );
-
   const paneControls = (
     <>
-      {/* A filled colour plot has no plot type. */}
-      {!isColorLayout && (
-        <ControlRow caption={t("plotType")}>
-          <SegmentedToggle
-            label={t("plotType")}
-            data-testid="preview-mode-toggle"
-            options={PLOT_MODES.map(({ value, labelKey }) => ({
-              value,
-              label: t(labelKey),
-            }))}
-            value={plotType}
-            onChange={setPlotType}
-          />
-        </ControlRow>
-      )}
+      <ControlRow caption={t("plotType")}>
+        <DropdownButton
+          className="dropdownButtonLeft"
+          data-testid="preview-mode-picker"
+          selectedKey={plotType}
+          title={
+            <span className="dropdownToggleLabel">
+              {t(plotModes.find(({ value }) => value === plotType).labelKey)}
+            </span>
+          }
+        >
+          {plotModes.map(({ value, labelKey }) => (
+            <Dropdown.Item
+              key={value}
+              id={value}
+              onAction={() => setPlotType(value)}
+            >
+              {t(labelKey)}
+            </Dropdown.Item>
+          ))}
+        </DropdownButton>
+      </ControlRow>
 
-      {/* Before the axes: it decides what every one of them means. */}
-      {colorPlotAvailable && (
-        <ControlRow caption={t("datasetPreviewPlotLayout")}>
-          <SegmentedToggle
-            label={t("datasetPreviewPlotLayout")}
-            data-testid="preview-layout-toggle"
-            options={PLOT_LAYOUTS.map(({ value, labelKey }) => ({
-              value,
-              label: t(labelKey),
-            }))}
-            value={plotLayout}
-            onChange={setPlotLayout}
-          />
-        </ControlRow>
-      )}
-
-      {isColorLayout ? (
+      {sharedIsX ? (
         <>
-          <ControlRow caption={t("datasetPreviewPlotXAxis")}>
-            {axisPicker(
-              t("datasetPreviewPlotXAxis"),
-              colorXs,
-              setColorXs,
-              colorYs,
-              colorYs.length <= 1 && panels.length <= 1,
-            )}
-          </ControlRow>
-          <ControlRow
-            caption={t("datasetPreviewPlotYAxis")}
-            action={invertYButton}
-          >
-            {axisPicker(
-              t("datasetPreviewPlotYAxis"),
-              colorYs,
-              setColorYs,
-              colorXs,
-              colorXs.length <= 1 && panels.length <= 1,
-            )}
-          </ControlRow>
-          <ControlRow caption={t("datasetPreviewPlotColorBy")} startsGroup>
-            <VariablePicker
-              label={t("datasetPreviewPlotColorBy")}
-              choices={colorCandidates.filter(
-                (variable) =>
-                  !colorXs.includes(variable.columnName) &&
-                  !colorYs.includes(variable.columnName),
-              )}
-              value={panels}
-              variablesByName={variablesByName}
-              onChange={setPanels}
-              isMulti={colorXs.length <= 1 && colorYs.length <= 1}
-              maxSelected={MAX_COLOR_PANELS}
-            />
-          </ControlRow>
-          {colorScaleRow}
+          {sharedAxisRow}
+          {panelsRow}
         </>
       ) : (
         <>
-          {sharedIsX ? (
-            <>
-              {sharedAxisRow}
-              {panelsRow}
-            </>
-          ) : (
-            <>
-              {panelsRow}
-              {sharedAxisRow}
-            </>
-          )}
-
-          {/* On one plot, colour already says which axis a curve reads on. */}
-          {!stacked && (
-            <ControlRow caption={t("datasetPreviewPlotColorBy")} startsGroup>
-              <VariablePicker
-                label={t("datasetPreviewPlotColorBy")}
-                choices={colorCandidates}
-                value={colorAxes}
-                variablesByName={variablesByName}
-                placeholder={t("datasetPreviewPlotColorNone")}
-                onChange={setColorAxes}
-                isMulti={panels.length <= 1 && sharedAxes.length <= 1}
-                maxSelected={MAX_COLOR_PANELS}
-              />
-            </ControlRow>
-          )}
-
-          {colorScaleRow}
+          {panelsRow}
+          {sharedAxisRow}
         </>
       )}
 
-      <button
-        type="button"
-        className="labelEditorToggle"
-        aria-expanded={showLabels}
-        onClick={() => setShowLabels(!showLabels)}
+      {/* On one plot, colour already says which axis a curve reads on. */}
+      {!stacked && (
+        <ControlRow
+          caption={t("datasetPreviewPlotColorBy")}
+          startsGroup
+          action={
+            <label className="paneCheckbox">
+              <input
+                type="checkbox"
+                checked={colorBySelf}
+                onChange={(event) => setColorBySelf(event.target.checked)}
+              />
+              {t("datasetPreviewPlotColorBySelf")}
+            </label>
+          }
+        >
+          <VariablePicker
+            label={t("datasetPreviewPlotColorBy")}
+            choices={colorCandidates}
+            value={colorAxes}
+            variablesByName={variablesByName}
+            placeholder={t("datasetPreviewPlotColorNone")}
+            onChange={setColorAxes}
+            isMulti={panels.length <= 1 && sharedAxes.length <= 1}
+            maxSelected={MAX_COLOR_PANELS}
+          />
+        </ControlRow>
+      )}
+
+      {previewWindow.offersRows && (
+        <ControlRow caption={t("previewWindowRows")} startsGroup>
+          <SegmentedToggle
+            label={t("previewWindowRows")}
+            data-testid="preview-row-limit"
+            options={ROW_LIMITS.map((limit) => ({
+              value: String(limit),
+              label: limit.toLocaleString(i18n.language),
+            }))}
+            value={String(rowLimit)}
+            onChange={(value) => setRowLimit(Number(value))}
+          />
+        </ControlRow>
+      )}
+
+      <Disclosure
+        className="labelEditorDisclosure"
+        isExpanded={showLabels}
+        onExpandedChange={setShowLabels}
       >
-        {t("datasetPreviewPlotCustomizePlot")}
-        {showLabels ? (
-          <ChevronUp size={12} aria-hidden="true" />
-        ) : (
-          <ChevronDown size={12} aria-hidden="true" />
-        )}
-      </button>
-      {showLabels && (
-        <div className="labelEditor">
-          {!isColorLayout && (
+        <Button slot="trigger" className="labelEditorToggle">
+          {t("datasetPreviewPlotCustomizePlot")}
+          {showLabels ? (
+            <ChevronUp size={12} aria-hidden="true" />
+          ) : (
+            <ChevronDown size={12} aria-hidden="true" />
+          )}
+        </Button>
+        <DisclosurePanel>
+          <div className="labelEditor">
             <ControlRow caption={t("datasetPreviewPlotCurves")}>
               <SegmentedToggle
                 label={t("datasetPreviewPlotCurves")}
@@ -814,15 +798,12 @@ export default function DatasetPreviewPlot() {
                 onChange={(value) => setStacked(value === "stacked")}
               />
             </ControlRow>
-          )}
-          {isColorLayout
-            ? [...colorXs, ...colorYs].map((columnName) =>
-                customizeRow(columnName, null),
-              )
-            : sharedAxes.map((columnName) => customizeRow(columnName, null))}
-          {panels.map((columnName, index) => customizeRow(columnName, index))}
-        </div>
-      )}
+            {colorScaleRow}
+            {sharedAxes.map((columnName) => customizeRow(columnName, null))}
+            {panels.map((columnName, index) => customizeRow(columnName, index))}
+          </div>
+        </DisclosurePanel>
+      </Disclosure>
 
       <button
         type="button"
@@ -842,6 +823,7 @@ export default function DatasetPreviewPlot() {
         "datasetPreviewPlotPanes",
         resizing && "isResizing",
         slideFrom && "isSliding",
+        // A collapsed pane leaves the corner to its toggle.
         !settingsInDialog && paneCollapsed && "isPaneHidden",
       ]
         .filter(Boolean)
@@ -898,6 +880,11 @@ export default function DatasetPreviewPlot() {
             aria-controls={PARAMS_PANE_ID}
             aria-label={t(paneToggleKey)}
             title={t(paneToggleKey)}
+            style={
+              paneCollapsed
+                ? undefined
+                : { left: `calc(min(${paneWidth}px, 60%) - 24px)` }
+            }
             onClick={togglePane}
           >
             {paneCollapsed ? (
@@ -925,7 +912,9 @@ export default function DatasetPreviewPlot() {
         {/* Above the figure rather than in the parameters pane: this says WHICH
             rows are drawn where every control in the pane says how, and the
             pane is too narrow to read a cast's date in. */}
-        {titleInHeader && (
+        {((settingsInDialog && !mobile) ||
+          showSlice ||
+          (titleInHeader && headerTitle && !mobile)) && (
           <div
             className={
               showSlice
@@ -933,24 +922,51 @@ export default function DatasetPreviewPlot() {
                 : "previewProfileHeader isSingleRow"
             }
           >
-            {headerTitle && (
+            {/* A row of its own rather than over the figure, where the pager
+                covered the first panel's title. A phone has them in the
+                dialog's header instead. */}
+            {settingsInDialog && !mobile && (
+              <div className="previewPlotTools">
+                <button
+                  type="button"
+                  className="previewSettingsButton"
+                  aria-haspopup="dialog"
+                  aria-expanded={settingsOpen}
+                  aria-label={t("datasetPreviewPlotSettings")}
+                  title={t("datasetPreviewPlotSettings")}
+                  onClick={() => setSettingsOpen(true)}
+                >
+                  <Gear size={18} aria-hidden="true" />
+                </button>
+                <PreviewWindowPager />
+              </div>
+            )}
+            {titleInHeader && headerTitle && !mobile && (
               <h5 className="previewProfileTitle" title={headerTitle}>
                 {headerTitle}
               </h5>
             )}
             {showSlice && (
-              <ProfileSlice profiles={profiles} step={step} setStep={setStep} />
+              <ProfileSlice
+                profiles={profiles}
+                drawnCount={drawnProfileCount}
+                step={step}
+                setStep={setStep}
+              />
             )}
-            {settingsButton}
           </div>
         )}
 
         <div
           className={`datasetPreviewPlotBody ${pinnedLeft ? "isPinnedLeft" : "isPinnedBelow"}`}
         >
+          {/* Over the figure's top-left corner, which a plot rarely uses. */}
+          {!settingsInDialog && !mobile && <PreviewWindowPager />}
           <div
             className="datasetPreviewPlotArea"
             ref={plotAreaRef}
+            role={split ? "figure" : undefined}
+            aria-label={split ? plotSummary : undefined}
             // Plotly already answers the tap itself; the browser's emulated
             // mouse events after it would count as a second tap (a double tap
             // resets the zoom) and their mouseout would unhover the values.
@@ -966,39 +982,7 @@ export default function DatasetPreviewPlot() {
                 // reads 0px on first mount and falls back to 450px.
                 style={{ width: `${width}px`, height: `${height}px` }}
                 useResizeHandler={false}
-                config={{
-                  displaylogo: false,
-                  // No hover to reveal it on a touch screen.
-                  displayModeBar: touch || "hover",
-                  // Plotly 4 defaults this on; it posts the chart to cloud.plotly.com.
-                  showSendToCloud: false,
-                  modeBarButtonsToRemove: [
-                    "select2d",
-                    "lasso2d",
-                    "resetScale2d",
-                    "pan2d",
-                    "toImage", // replaced below: it would miss the pinned axis and the colour legend
-                  ],
-                  modeBarButtonsToAdd: [
-                    {
-                      name: "downloadPlotPng",
-                      title: t("datasetPreviewPlotDownloadPng"),
-                      icon: Plotly.Icons.camera,
-                      click: downloadPng,
-                    },
-                    {
-                      name: "plotInteractionHelp",
-                      title: t("datasetPreviewPlotInteractionHelpTitle"),
-                      icon: Plotly.Icons.question,
-                      click: () => setShowInteractionHelp(true),
-                    },
-                  ],
-                  // Off: `responsive` would fight the sizes above;
-                  // useElementSize drives resizing instead.
-                  responsive: false,
-                  scrollZoom: true,
-                  locale: i18n.language === "fr" ? "fr" : "en",
-                }}
+                config={plotConfig}
               />
             ) : (
               <p className="datasetPreviewPlotEmpty">
@@ -1033,7 +1017,11 @@ export default function DatasetPreviewPlot() {
         {/* Below the scroller, not inside it: a profile wide enough to scroll
             is exactly the plot whose scale would otherwise be off-screen. */}
         {colorLegends.map((legend) => (
-          <ColorScaleLegend key={legend.label} legend={legend} />
+          <ColorScaleLegend
+            key={legend.label}
+            legend={legend}
+            labelFont={labelFont}
+          />
         ))}
       </div>
 

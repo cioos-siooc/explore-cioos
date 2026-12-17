@@ -143,7 +143,7 @@ describe("HarvestPie", () => {
       { status: "error", reason_code: "HTTP_ERROR", n: 1 },
     ]);
     const rows = screen.getAllByRole("listitem");
-    expect(rows[2]).toHaveTextContent("Ingest disabled");
+    expect(rows[2]).toHaveTextContent("Excluded (cde_ingest=false)");
     expect(rows[2]).toHaveClass("harvest-pie-disabled");
     expect(rows[1]).not.toHaveClass("harvest-pie-disabled");
   });
@@ -151,5 +151,24 @@ describe("HarvestPie", () => {
   it("draws nothing for a server with no attempts", () => {
     const { container } = renderPie(0, []);
     expect(container.querySelector(".harvest-pie")).toBeNull();
+  });
+});
+
+describe("HarvestPie as a bar", () => {
+  it("stacks the same slices in one bar, with the legend and no pie", () => {
+    const { container } = renderPie(
+      8,
+      [{ status: "error", reason_code: "HTTP_ERROR", n: 2 }],
+      { bar: true },
+    );
+    const bar = screen.getByRole("img", {
+      name: "8 of 10 datasets harvested in the last run",
+    });
+    expect(container.querySelector("svg")).toBeNull();
+    expect([...bar.children].map((s) => s.title)).toEqual([
+      "Harvested: 8 (80%)",
+      "HTTP error: 2 (20%)",
+    ]);
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
   });
 });

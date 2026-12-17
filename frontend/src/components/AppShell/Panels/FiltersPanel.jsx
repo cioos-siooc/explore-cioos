@@ -26,6 +26,8 @@ import FilterSection from "../../Controls/Filter/FilterMenu/FilterSection.jsx";
 import DataLayersFilter from "../../Controls/Filter/DataLayersFilter/DataLayersFilter.jsx";
 import MultiCheckboxFilter from "../../Controls/Filter/MultiCheckboxFilter/MultiCheckboxFilter.jsx";
 import SourceFilter from "../../Controls/Filter/SourceFilter/SourceFilter.jsx";
+import useActiveFilters from "../../../state/useActiveFilters.js";
+import MatchToggle from "../../ui/MatchToggle.jsx";
 import Switch from "../../ui/Switch.jsx";
 import ScientificNameFilter from "../../Controls/Filter/ScientificNameFilter/ScientificNameFilter.jsx";
 import SpatialFilter from "../../Controls/Filter/SpatialFilter/SpatialFilter.jsx";
@@ -103,6 +105,9 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
     setErddapServersSelected,
     obisNodesSelected,
     setObisNodesSelected,
+    portalOwners,
+    obisCataloguesSelected,
+    setObisCataloguesSelected,
     sourcesSearchTerms,
     setSourcesSearchTerms,
     startDate,
@@ -123,8 +128,6 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
     setRealtimeOnly,
     timeFilterActive,
     depthFilterActive,
-    allObisNodesSelected,
-    allObisNodesExcluded,
     showObis,
     obisDataAvailable,
     searchText: appliedSearchText,
@@ -197,30 +200,21 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
   );
   const sourcesFilterTranslationKey = "sourceFilterName";
 
+  const sourceLists = {
+    erddapServersSelected,
+    setErddapServersSelected,
+    obisNodesSelected,
+    setObisNodesSelected,
+    portalOwners,
+    obisCataloguesSelected,
+    setObisCataloguesSelected,
+  };
+  const activeFilters = useActiveFilters();
   const sourcesBadgeTitle = (() => {
     const notTitle = (title) => t("filterExcludedOption", { title });
-    const allServersSelected =
-      erddapServersSelected.length > 0 &&
-      erddapServersSelected.every((s) => s.isSelected);
-    const allServersExcluded =
-      erddapServersSelected.length > 0 &&
-      erddapServersSelected.every((s) => s.isExcluded);
-    const selectedTitles = [
-      ...(allServersSelected
-        ? ["ERDDAP"]
-        : allServersExcluded
-          ? [notTitle("ERDDAP")]
-          : erddapServersSelected
-              .filter(isSet)
-              .map((s) => (s.isExcluded ? notTitle(s.title) : s.title))),
-      ...(allObisNodesSelected
-        ? ["OBIS"]
-        : allObisNodesExcluded
-          ? [notTitle("OBIS")]
-          : obisNodesSelected
-              .filter(isSet)
-              .map((n) => (n.isExcluded ? notTitle(n.title) : n.title))),
-    ];
+    const selectedTitles = (
+      activeFilters.find((f) => f.key === "sources")?.items ?? []
+    ).map((item) => (item.excluded ? notTitle(item.label) : item.label));
     if (selectedTitles.length === 0) return t(sourcesFilterTranslationKey);
     if (selectedTitles.length === 1) {
       return capitalizeFirstLetter(selectedTitles[0]);
@@ -249,13 +243,12 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
         : scientificNamesPicked.length + t("scientificNamesMulti");
 
   const matchAllSwitch = (id, checked, setChecked, tipTarget) => (
-    <Switch
-      id={id}
+    <MatchToggle
       data-testid={id}
       tipTarget={tipTarget}
-      label={t("filterMatchAllLabel")}
-      checked={checked}
-      onChange={(e) => setChecked(e.target.checked)}
+      all={checked}
+      setAll={setChecked}
+      hints={{ any: t("matchToggleAnyHint"), all: t("matchToggleAllHint") }}
     />
   );
 
@@ -320,7 +313,6 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
               badgeTitle={textSearchBadgeTitle}
               tooltip={t("textSearchFilterTooltip")}
               icon={<CardText />}
-              controlled
               searchable
               searchTerms={appliedSearchText}
               setSearchTerms={(text) => setSearch(text, searchIn)}
@@ -335,10 +327,10 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
                   data-testid="text-search-all"
                   label={t("textSearchAllSwitch")}
                   checked={searchIn === SEARCH_ALL}
-                  onChange={(e) =>
+                  onChange={(all) =>
                     setSearch(
                       appliedSearchText,
-                      e.target.checked ? SEARCH_ALL : SEARCH_TITLES,
+                      all ? SEARCH_ALL : SEARCH_TITLES,
                     )
                   }
                 />
@@ -349,7 +341,6 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
               badgeTitle={dataLayersBadgeTitle}
               tooltip={t("dataLayersFilterTooltip")}
               icon={<Stack />}
-              controlled
               filterName={dataLayersFilterTranslationKey}
               legend={<OptionStateLegend />}
               openFilter={openFilter === dataLayersFilterTranslationKey}
@@ -366,7 +357,6 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
               setOptionsSelected={setEovsSelected}
               tooltip={t("oceanVariableFilterTooltip")}
               icon={<Water />}
-              controlled
               searchable
               searchTerms={eovsSearchTerms}
               setSearchTerms={setEovsSearchTerms}
@@ -405,7 +395,6 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
               setOptionsSelected={setPlatformsSelected}
               tooltip={t("platformFilterTooltip")}
               icon={<Cursor />}
-              controlled
               searchable
               searchTerms={platformsSearchTerms}
               setSearchTerms={setPlatformsSearchTerms}
@@ -446,7 +435,6 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
               setOptionsSelected={setOrgsSelected}
               tooltip={t("organizationFilterTooltip")}
               icon={<Building />}
-              controlled
               searchable
               searchTerms={orgsSearchTerms}
               setSearchTerms={setOrgsSearchTerms}
@@ -478,12 +466,12 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
             <Filter
               active={
                 erddapServersSelected.some(isSet) ||
-                obisNodesSelected.some(isSet)
+                obisNodesSelected.some(isSet) ||
+                obisCataloguesSelected.some(isSet)
               }
               badgeTitle={sourcesBadgeTitle}
               tooltip={t("sourceFilterTooltip")}
               icon={<Server />}
-              controlled
               searchable
               searchTerms={sourcesSearchTerms}
               setSearchTerms={setSourcesSearchTerms}
@@ -503,15 +491,14 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
                   obisNodesSelected,
                   setObisNodesSelected,
                 );
+                setAllOptionsIsSelectedTo(
+                  false,
+                  obisCataloguesSelected,
+                  setObisCataloguesSelected,
+                );
               }}
             >
-              <SourceFilter
-                erddapServersSelected={erddapServersSelected}
-                setErddapServersSelected={setErddapServersSelected}
-                obisNodesSelected={obisNodesSelected}
-                setObisNodesSelected={setObisNodesSelected}
-                searchTerms={sourcesSearchTerms}
-              />
+              <SourceFilter {...sourceLists} searchTerms={sourcesSearchTerms} />
             </Filter>
           </FilterSection>
           <FilterSection title={t("filterGroupWhenWhere")}>
@@ -522,7 +509,6 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
               badgeTitle={spatialFilterBadgeTitle}
               tooltip={t("spatialFilterMenuTitle")}
               icon={<SpatialFilterIcon />}
-              controlled
               filterName={spatialFilterTranslationKey}
               openFilter={openFilter === spatialFilterTranslationKey}
               setOpenFilter={setOpenFilter}
@@ -541,7 +527,6 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
               }}
               tooltip={t("timeframeFilterTooltip")}
               icon={<CalendarWeek />}
-              controlled
               filterName={timeframesFilterName}
               openFilter={openFilter === timeframesFilterName}
               setOpenFilter={setOpenFilter}
@@ -566,7 +551,6 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
               }}
               tooltip={t("depthrangeFilterTooltip")}
               icon={<ArrowsExpand />}
-              controlled
               filterName={depthRangeFilterName}
               openFilter={openFilter === depthRangeFilterName}
               setOpenFilter={setOpenFilter}
@@ -587,7 +571,6 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
               badgeTitle={t("realtimeFilterName")}
               tooltip={t("realtimeFilterTooltip")}
               icon={<BroadcastPin />}
-              controlled
               filterName={realtimeFilterName}
               openFilter={openFilter === realtimeFilterName}
               setOpenFilter={setOpenFilter}
@@ -609,7 +592,6 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
               badgeTitle={t("datasetsCardOnlyInViewText")}
               tooltip={t("inViewFilterTooltip")}
               icon={<Eye />}
-              controlled
               filterName={inViewFilterName}
               openFilter={openFilter === inViewFilterName}
               setOpenFilter={setOpenFilter}
@@ -637,7 +619,6 @@ export default function FiltersPanel({ searchInputRef, onDone }) {
                 disabled={!showObis}
                 disabledTooltip={t("scientificNameFilterDisabledTooltip")}
                 icon={<Tag />}
-                controlled
                 searchable
                 searchTerms={scientificNameSearchTerms}
                 setSearchTerms={setScientificNameSearchTerms}

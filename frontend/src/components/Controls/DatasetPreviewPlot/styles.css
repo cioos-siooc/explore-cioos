@@ -26,7 +26,7 @@
 
 /* The parameters pane. Its width is state — the divider writes it, so it is set
    inline — and only the bounds live here. max-width is the backstop for a narrow
-   modal (.modal-xl is calc(100vw - 32px)), where the measured clamp can be a
+   modal (calc(100vw - 32px), DatasetPreview/styles.css), where the measured clamp can be a
    frame stale; if CSS wins, the figure simply measures what is really left.
    Nothing in here needs to escape sideways: the dropdown menus, the colour
    picker and the tooltips all portal to document.body. */
@@ -59,15 +59,21 @@
 
 @media (prefers-reduced-motion: reduce) {
   .datasetPreviewParamsPane,
-  .datasetPreviewParamsPane.isCollapsed {
+  .datasetPreviewParamsPane.isCollapsed,
+  .paneCollapseToggle {
     transition: none;
   }
 }
 
+/* Floats over the pane's top-right corner, beside the first caption, so the
+   controls keep the pane's whole width; the inline left follows the pane's
+   width (and its max-width backstop), and slides with it. */
 .paneCollapseToggle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
   display: flex;
-  flex: 0 0 auto;
-  align-self: flex-start;
   align-items: center;
   justify-content: center;
   width: 24px;
@@ -78,6 +84,11 @@
   background-color: var(--cioos-white);
   color: var(--cioos-ink-60);
   cursor: pointer;
+  transition: left 200ms ease;
+}
+
+.datasetPreviewPlotPanes.isResizing .paneCollapseToggle {
+  transition: none;
 }
 
 /* Mid-slide the figure keeps its old size, so it can be briefly wider than
@@ -92,15 +103,20 @@
   gap: 0;
 }
 
-.isPaneHidden .paneCollapseToggle {
+.isPaneHidden .previewProfileHeader {
+  padding-left: 32px;
+}
+
+/* Floats over the plot's top-left corner, clear of the pane toggle there. */
+.datasetPreviewPlotBody > .previewWindowPager {
   position: absolute;
-  top: 0;
-  left: 0;
+  top: 4px;
+  left: 4px;
   z-index: 1;
 }
 
-.isPaneHidden .previewProfileHeader {
-  padding-left: 32px;
+.isPaneHidden .datasetPreviewPlotBody > .previewWindowPager {
+  left: 32px;
 }
 
 .paneCollapseToggle:hover {
@@ -180,8 +196,9 @@
 }
 
 .variableSelectDragHandle:focus-visible {
-  outline: 2px solid var(--cioos-focus);
-  outline-offset: 1px;
+  outline: none;
+  box-shadow: var(--cioos-focus);
+  color: var(--cioos-ink);
 }
 
 .variableSelect .variableSelect__multi-value__label {
@@ -217,6 +234,27 @@
   height: 14px;
 }
 
+/* react-select lays an empty picker out as a grid that stacks the placeholder
+   and input in one cell; flex keeps the add pill on their line. */
+.variableSelect .variableSelect__value-container {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.variableSelectAdd {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px;
+  padding: 1px 8px;
+  border: 1px dashed var(--cioos-primary);
+  border-radius: var(--cioos-radius-pill);
+  font-size: var(--cioos-font-size-xs);
+  font-weight: 600;
+  color: var(--cioos-primary-800);
+  white-space: nowrap;
+}
+
 .variableSelect .variableSelect__placeholder {
   color: var(--cioos-ink-80);
 }
@@ -243,6 +281,19 @@
   cursor: default;
 }
 
+.variableOption {
+  overflow-wrap: anywhere;
+}
+
+.variableOptionColumn {
+  font-weight: 700;
+}
+
+.variableOptionDetail {
+  color: var(--cioos-ink-60);
+  font-size: var(--cioos-font-size-xs);
+}
+
 .noDataMarker {
   display: inline-flex;
   align-items: center;
@@ -259,8 +310,59 @@
   vertical-align: middle;
 }
 
+.variableSelect__menu-portal .variableSelect__group {
+  padding: 0;
+}
+
+.variableSelect__menu-portal .variableSelect__group-heading {
+  margin: 0;
+  padding: var(--cioos-space-sm) var(--cioos-space-md) var(--cioos-space-xs);
+  color: var(--cioos-ink-60);
+  font-size: var(--cioos-font-size-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.variableSelect__menu-portal .variableSelect__group-heading:empty {
+  display: none;
+}
+
+.variableSelect__menu-portal .variableSelect__group + .variableSelect__group {
+  border-top: 1px solid var(--cioos-hairline);
+}
+
 .variableSelectBulk {
   border-top: 1px solid var(--cioos-hairline);
+}
+
+/* Touch only (VariablePicker): drawn as the field it turns into, and pinned
+   while the options scroll under it. */
+.variableSelectSearchPrompt {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--cioos-space-sm);
+  width: calc(100% - 2 * var(--cioos-space-sm));
+  min-height: 44px;
+  margin: 0 var(--cioos-space-sm) var(--cioos-space-xs);
+  padding: 0 var(--cioos-space-md);
+  border: 1px solid var(--cioos-hairline);
+  border-radius: var(--cioos-radius-sm);
+  background-color: var(--cioos-white);
+  box-shadow: 0 0 0 var(--cioos-space-sm) var(--cioos-white);
+  color: var(--cioos-ink-60);
+  font-size: var(--cioos-font-size-sm);
+  text-align: left;
+  cursor: text;
+}
+
+.variableSelectSearchPrompt:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 var(--cioos-space-sm) var(--cioos-white),
+    var(--cioos-focus);
 }
 
 /* Sits in the menu where the options would be, so it takes their inset
@@ -301,40 +403,6 @@
   justify-content: space-between;
   gap: 6px;
   min-height: 22px;
-}
-
-/* A small icon button at the caption's end, e.g. inverting the axis it names. */
-.controlAction {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid var(--cioos-hairline);
-  border-radius: var(--cioos-radius-sm);
-  background-color: var(--cioos-white);
-  color: var(--cioos-primary-800);
-  cursor: pointer;
-  transition:
-    background-color 0.15s ease-out,
-    color 0.15s ease-out;
-}
-
-.controlAction:hover {
-  background-color: var(--cioos-surface-2);
-}
-
-.controlAction[aria-pressed="true"] {
-  border-color: var(--cioos-primary-800);
-  background-color: var(--cioos-primary);
-  color: var(--cioos-on-primary);
-}
-
-.controlAction:focus-visible {
-  outline: none;
-  box-shadow: var(--cioos-focus);
 }
 
 /* The Layout and Style switches fill the pane, however many options. Columns
@@ -397,8 +465,9 @@
   flex: 0 0 auto;
   padding: 6px 0 0;
 
-  /* Plotly's default, which every axis of the figure is drawn in. */
-  font-family: "Open Sans", verdana, arial, sans-serif;
+  /* The face the figure's axes are drawn in (PLOT_FONT). */
+  font-family: var(--cioos-font-body);
+  color: var(--cioos-ink-80);
 }
 
 .colorScaleLegendLabel {
@@ -410,7 +479,7 @@
 
 .colorScaleLegendBar {
   height: 10px;
-  border: 1px solid var(--cioos-hairline, #dce8e5);
+  border: 1px solid var(--cioos-hairline);
   border-radius: 3px;
 }
 
@@ -475,6 +544,7 @@
 /* The scroller and the pinned shared axis beside it: below a stack, left of a
  * profile — the edge whose axis would otherwise scroll out of view. */
 .datasetPreviewPlotBody {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
@@ -541,6 +611,12 @@
 
 /* Collapsible "Labels & colours" panel: one block per drawn variable, holding
    its colour and its display name. */
+
+/* The toggle and its panel stay items of the pane's own column. */
+.labelEditorDisclosure {
+  display: contents;
+}
+
 .labelEditorToggle {
   display: inline-flex;
   align-items: center;
@@ -556,7 +632,7 @@
   font-size: var(--cioos-font-size-xs);
 }
 
-.labelEditorToggle:hover {
+.labelEditorToggle[data-hovered] {
   color: var(--cioos-primary-800);
 }
 
@@ -591,6 +667,19 @@
   cursor: default;
 }
 
+/* Beside the plot every control spans the pane, these two included; the
+   settings dialog portals out of .datasetPreviewPlotPanes and keeps them
+   compact. */
+.datasetPreviewPlotPanes .labelEditorToggle,
+.datasetPreviewPlotPanes .resetPlotButton {
+  align-self: stretch;
+  justify-content: space-between;
+}
+
+.datasetPreviewPlotPanes .resetPlotButton {
+  justify-content: center;
+}
+
 .labelEditor {
   display: flex;
   flex-direction: column;
@@ -598,14 +687,18 @@
   margin-top: 4px;
 }
 
-.labelEditorCheckbox {
+.paneCheckbox {
   display: flex;
   align-items: center;
   gap: 6px;
   margin: 0;
-  font-size: var(--cioos-font-size-2xs);
+  font-size: var(--cioos-font-size-xs);
   color: var(--cioos-ink-80);
   cursor: pointer;
+}
+
+.paneCheckbox input {
+  accent-color: var(--cioos-primary);
 }
 
 .labelEditorRow {
@@ -615,7 +708,7 @@
 }
 
 .labelEditorRow label {
-  font-size: var(--cioos-font-size-2xs);
+  font-size: var(--cioos-font-size-xs);
   color: var(--cioos-ink-80);
 }
 
@@ -643,7 +736,7 @@
   display: inline-block;
   width: 16px;
   height: 16px;
-  border: 1px solid var(--cioos-hairline, #dce8e5);
+  border: 1px solid var(--cioos-hairline);
   border-radius: 3px;
 }
 
@@ -691,7 +784,7 @@
   width: 32px;
   height: 22px;
   padding: 0;
-  border: 1px solid var(--cioos-hairline, #dce8e5);
+  border: 1px solid var(--cioos-hairline);
   border-radius: 4px;
   background: none;
   cursor: pointer;
@@ -704,7 +797,7 @@
   flex: 0 0 auto;
   width: 48px;
   height: 12px;
-  border: 1px solid var(--cioos-hairline, #dce8e5);
+  border: 1px solid var(--cioos-hairline);
   border-radius: 3px;
 }
 
@@ -726,7 +819,7 @@
 .colorScaleItemName {
   overflow: hidden;
   color: var(--cioos-ink-80);
-  font-size: var(--cioos-font-size-2xs);
+  font-size: var(--cioos-font-size-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -753,10 +846,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 4px 16px;
-  padding: 0 0 6px;
+  padding: 0 0 2px;
 }
 
-/* Nothing to drop under the title: the gear stays beside it. */
+/* Nothing to drop under the title: it keeps the row to itself. */
 .previewProfileHeader.isSingleRow {
   flex-wrap: nowrap;
 }
@@ -813,6 +906,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Names the control: the readout alone ("Latest 6 of 202 profiles", a cast's
+   date) does not say it is something to pick with. */
+.previewProfileSliceCaption {
+  margin-right: 6px;
+  color: var(--cioos-ink-60);
+}
+
 /* Which one of how many — the reading the label alone cannot give, and the one
    that says whether there is a profile on either side. */
 .previewProfileSliceCount {
@@ -839,12 +939,26 @@
   stroke-linejoin: round;
 }
 
+/* Plotly draws its toolbar buttons 24 x 22; square them up to the 24px floor,
+   and to a fingertip's reach on a touch screen. */
+.datasetPreviewPlotArea .modebar-btn {
+  height: 24px;
+  padding: 4px;
+}
+
+@media (pointer: coarse) {
+  .datasetPreviewPlotArea .modebar-btn {
+    height: 40px;
+    padding: 12px;
+  }
+}
+
 /* Up to tablets (PREVIEW_COMPACT_QUERY): the plot keeps the whole width, and
-   the settings open in a dialog over it from a gear. */
+   the settings open in a dialog over it from a gear in its corner. */
 @media (max-width: 1100px) {
   .datasetPreviewPlotPanes {
     flex-direction: column;
-    gap: var(--cioos-space-sm);
+    gap: 0;
   }
 
   .previewSettingsModal .datasetPreviewParamsPane {
@@ -853,49 +967,91 @@
     overflow: visible;
   }
 
-  .paneSettingsButton {
-    display: flex;
-    flex: 0 0 auto;
-    align-self: flex-end;
-    align-items: center;
-    justify-content: center;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    border: 1px solid var(--cioos-hairline);
-    border-radius: var(--cioos-radius-sm);
-    background-color: var(--cioos-white);
-    color: var(--cioos-ink);
-    cursor: pointer;
-  }
-
-  .previewProfileHeader .paneSettingsButton {
-    align-self: center;
-    margin-left: auto; /* right-aligned even with no title beside it */
-  }
-
   /* Centred with a gutter, rather than edge to edge on a phone. */
   .previewSettingsModal .modal-dialog {
     width: calc(100% - 2 * var(--cioos-space-lg));
   }
 
-  .paneSettingsButton:hover {
-    background-color: var(--cioos-surface-2);
-    color: var(--cioos-primary-800);
+  .datasetPreviewPlotColumn {
+    order: 2;
   }
 
-  .paneSettingsButton:focus-visible {
+  .previewProfileHeader {
+    padding-bottom: var(--cioos-space-xs);
+  }
+
+  /* The gear and the pager, at the height of the dialog header's controls. */
+  .previewPlotTools {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: var(--cioos-space-sm);
+  }
+
+  .previewSettingsButton {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 1px solid var(--cioos-hairline);
+    border-radius: var(--cioos-radius);
+    background-color: var(--cioos-white);
+    color: var(--cioos-primary-800);
+    cursor: pointer;
+    transition: background-color var(--cioos-transition-fast);
+  }
+
+  .previewSettingsButton:hover {
+    background-color: var(--cioos-surface-2);
+  }
+
+  .previewSettingsButton:focus-visible {
     outline: none;
     box-shadow: var(--cioos-focus);
   }
 
-  .datasetPreviewPlotColumn {
-    order: 2;
+  .previewPlotTools .previewWindowButton {
+    height: 40px;
+    padding: 0 14px;
   }
 }
 
 @media (max-width: 700px) {
   .controlRow .dropdown-toggle {
     min-height: 36px;
+  }
+
+  /* The cast slider takes a line of its own under the tools, its steppers
+     drawn at a fingertip's size rather than as specks beside the rail. */
+  .previewProfileSlice {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .previewProfileSliceControls {
+    gap: var(--cioos-space-sm);
+  }
+
+  .previewProfileSlice .railStep {
+    width: 36px;
+    height: 36px;
+    border: 1px solid var(--cioos-hairline);
+    background-color: var(--cioos-white);
+    color: var(--cioos-primary-800);
+  }
+
+  .previewProfileSlice .railStep svg {
+    width: 14px;
+    height: 14px;
+  }
+}
+
+/* Options at a fingertip's height, as the pane's own dropdown rows are. */
+@media (pointer: coarse) {
+  .variableSelect__menu-portal .variableSelect__option {
+    padding: 12px;
   }
 }

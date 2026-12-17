@@ -2,9 +2,10 @@ require("dotenv").config({ quiet: true });
 const express = require("express");
 
 const router = express.Router();
+const queryOnce = require("../utils/singleFlight")();
 const db = require("../db");
 const createDBFilter = require("../utils/dbFilter");
-const { check } = require("express-validator");
+const { body, check } = require("express-validator");
 
 const { pipeline, MAX_TILE_ZOOM } = require("../utils/routePipeline");
 const {
@@ -27,6 +28,11 @@ const {
   coarseRollupBranch,
   unionBranches,
 } = require("../utils/selection");
+
+// A coverage-cell click brings every marker inside the cell, which outgrew
+// a URL. Bounded to keep the ANY() prefilter cheap and the body inside
+// express.json()'s 100 kB default.
+const MAX_CLICKED_BUCKETS = 10000;
 
 // A low-zoom tile with a long trail otherwise holds ~the whole catalogue
 // (~107k trajectories in one z3 tile, a ~5 MB tile that OOMs the browser).
@@ -304,15 +310,17 @@ router.get(
     SELECT ST_AsMVT(mvtgeom.*, 'internal-layer-name', 4096, 'geom') AS st_asmvt from mvtgeom;
   `;
 
-    const tileRaw = await db.raw(SQL, {
-      filters: filters.shared,
-      obisFilters: filters.obisOnly,
-      profileFilters: filters.profileOnly,
-      zoomPKColumn,
-      z,
-      x,
-      y,
-    });
+    const tileRaw = await queryOnce(req.originalUrl, () =>
+      db.raw(SQL, {
+        filters: filters.shared,
+        obisFilters: filters.obisOnly,
+        profileFilters: filters.profileOnly,
+        zoomPKColumn,
+        z,
+        x,
+        y,
+      }),
+    );
 
     res.setHeader("Content-Type", "application/x-protobuf");
     res.status(200).send(tileRaw.rows[0].st_asmvt);
@@ -436,14 +444,16 @@ router.get(
     SELECT ST_AsMVT(mvtgeom.*, 'coverage-hexes-layer', 4096, 'geom') AS st_asmvt from mvtgeom;
   `;
 
-    const tileRaw = await db.raw(SQL, {
-      filters: filters.shared,
-      obisFilters: filters.obisOnly,
-      zoomPKColumn,
-      z,
-      x,
-      y,
-    });
+    const tileRaw = await queryOnce(req.originalUrl, () =>
+      db.raw(SQL, {
+        filters: filters.shared,
+        obisFilters: filters.obisOnly,
+        zoomPKColumn,
+        z,
+        x,
+        y,
+      }),
+    );
 
     res.setHeader("Content-Type", "application/x-protobuf");
     res.status(200).send(tileRaw.rows[0].st_asmvt);
@@ -453,7 +463,7 @@ router.get(
 /**
  * @swagger
  * /tiles/datasets:
- *   get:
+ *   post:
  *     summary: Per-dataset metric for the tile buckets under a map click
  *     tags: [Tiles]
  *     description: >
@@ -481,18 +491,28 @@ router.get(
  *           `cells` for /tiles/cells (trajectory + OBIS coverage).
  *         schema: { type: string, enum: [main, cells], default: main }
  *       - in: query
- *         name: hexes
- *         description: Comma list of hex pks that were clicked.
- *         schema: { type: string }
- *       - in: query
- *         name: points
- *         description: >
- *           Comma list of point pks that were clicked (source=main at point
- *           zoom).
- *         schema: { type: string }
- *       - in: query
  *         name: metric
  *         schema: { type: string, enum: [records, days, datasets], default: records }
+ *     requestBody:
+ *       description: >
+ *         The clicked buckets. A body rather than the query string because a
+ *         coverage-cell click brings every marker inside the cell, which
+ *         outgrew a URL.
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               hexes:
+ *                 description: Hex pks that were clicked.
+ *                 type: array
+ *                 items: { type: integer }
+ *               points:
+ *                 description: >
+ *                   Point pks that were clicked (source=main at point zoom).
+ *                 type: array
+ *                 items: { type: integer }
  *     responses:
  *       200:
  *         description: One row per dataset in the requested buckets.
@@ -506,18 +526,19 @@ router.get(
  *                   pk: { type: integer }
  *                   count: { type: integer }
  */
-router.get(
+router.post(
   "/datasets",
   ...pipeline({
     checks: [
       check("z").isInt({ min: 0, max: MAX_TILE_ZOOM }),
       check("source").isIn(["main", "cells"]).optional(),
-      // Bounded: a click gathers a handful of buckets, never hundreds.
-      check(["hexes", "points"])
-        .matches(/^[0-9]+(,[0-9]+)*$/)
-        .isLength({ max: 2000 })
+      body(["hexes", "points"])
+        .isArray({ max: MAX_CLICKED_BUCKETS })
         .optional(),
+      body(["hexes.*", "points.*"]).isInt({ min: 0 }).toInt(),
     ],
+    // The buckets are in the body, which the cache key does not see.
+    cacheFor: null,
   }),
   async (req, res) => {
     const filters = await createDBFilter(req.query);
@@ -528,8 +549,7 @@ router.get(
     const { tier: hexTier, pointColumn: zoomPKColumn } = tierForZoom(z);
     const metric = parseMetric(req.query.metric);
 
-    const hexPks = req.query.hexes ? req.query.hexes.split(",") : [];
-    const pointPks = req.query.points ? req.query.points.split(",") : [];
+    const { hexes: hexPks = [], points: pointPks = [] } = req.body ?? {};
     if (!hexPks.length && !pointPks.length) {
       return res.status(400).json({ errors: ["hexes or points is required"] });
     }
@@ -569,14 +589,16 @@ router.get(
   GROUP BY d.pk_url
   ORDER BY count DESC`;
 
-    const { rows } = await db.raw(SQL, {
-      filters: filters.shared,
-      obisFilters: filters.obisOnly,
-      profileFilters: filters.profileOnly,
-      zoomPKColumn,
-      hexPks,
-      pointPks,
-    });
+    const { rows } = await queryOnce(req.originalUrl, () =>
+      db.raw(SQL, {
+        filters: filters.shared,
+        obisFilters: filters.obisOnly,
+        profileFilters: filters.profileOnly,
+        zoomPKColumn,
+        hexPks,
+        pointPks,
+      }),
+    );
 
     return res
       .status(200)
@@ -686,8 +708,8 @@ router.get(
                s.median_gap_secs, s.time_min, s.time_max, s.n_points
              ) AS gap_secs,
              d.pk_url, d.eovs, d.platform, d.organization_pks,
-             d.obis_nodes, d.erddap_url,
-             d.coverage_time_max, d.verified_at, d.cdm_data_type
+             d.obis_nodes, d.erddap_url, d.ckan_owner, d.ckan_sources, d.source_type,
+             d.coverage_time_max, d.verified_at, d.cdm_data_type, d.search_tsv
       FROM cde.trajectory_track_stats s
       JOIN cde.datasets d ON d.pk = s.dataset_pk, te
       WHERE s.bbox && ST_Expand(
@@ -798,15 +820,17 @@ router.get(
         AS st_asmvt;
   `;
 
-    const tileRaw = await db.raw(SQL, {
-      filters: filters.shared,
-      timeMin,
-      timeMax,
-      maxTracksPerTile: TRACKS_MAX_PER_TILE,
-      z,
-      x,
-      y,
-    });
+    const tileRaw = await queryOnce(req.originalUrl, () =>
+      db.raw(SQL, {
+        filters: filters.shared,
+        timeMin,
+        timeMax,
+        maxTracksPerTile: TRACKS_MAX_PER_TILE,
+        z,
+        x,
+        y,
+      }),
+    );
 
     res.setHeader("Content-Type", "application/x-protobuf");
     res.status(200).send(tileRaw.rows[0].st_asmvt);

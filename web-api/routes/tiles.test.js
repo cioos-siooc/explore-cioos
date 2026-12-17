@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const { createTestApp } = require("../test/testApp");
+const createDBFilter = require("../utils/dbFilter");
 
 const { agent, db, resetCache } = createTestApp();
 
@@ -173,6 +174,42 @@ test("GET /tiles/tracks/:z/:x/:y.mvt returns a binary MVT tile with both track l
   assert.match(db.queries[0], /track-heads/);
 });
 
+test("GET /tiles/tracks/:z/:x/:y.mvt carries every dataset column the shared filter reads", async () => {
+  const datasetLevel = {
+    platforms: "p",
+    organizations: "1",
+    realtimeOnly: "true",
+    obisNodes: "n1",
+    erddapServers: "https://e",
+    obisCatalogues: "SLGO",
+    excludeObisCatalogues: "DataStream",
+    datasetPKs: "1",
+  };
+  db.queueRaw([{ st_asmvt: FAKE_TILE }]);
+  const res = await agent.get("/tiles/tracks/6/20/20.mvt").query({
+    timeMin: "2020-01-01T00:00:00Z",
+    timeMax: "2020-02-01T00:00:00Z",
+    ...datasetLevel,
+  });
+  assert.equal(res.status, 200);
+
+  const sql = db.queries[0];
+  const candRows = sql.slice(
+    sql.indexOf("cand_rows AS"),
+    sql.indexOf("FROM cde.trajectory_track_stats"),
+  );
+  const filter = (await createDBFilter(datasetLevel)).shared.toString();
+  const read = new Set([...filter.matchAll(/\bd\.(\w+)/g)].map((m) => m[1]));
+  assert.ok(read.has("ckan_sources"));
+  for (const column of read) {
+    assert.match(
+      candRows,
+      new RegExp(`\\bd\\.${column}\\b`),
+      `cand_rows lacks d.${column}`,
+    );
+  }
+});
+
 test("GET /tiles/tracks/:z/:x/:y.mvt keeps every head, flagging the ones seen in the window's last week", async () => {
   db.queueRaw([{ st_asmvt: FAKE_TILE }]);
   await agent.get("/tiles/tracks/6/20/20.mvt").query({
@@ -207,34 +244,53 @@ test("GET /tiles/tracks/:z/:x/:y.mvt caps the candidate set at TRACKS_MAX_PER_TI
   assert.match(db.queries[0], /LIMIT 2500/);
 });
 
-test("GET /tiles/tracks/:z/:x/:y.mvt carries the realtime filter's dataset columns into cand_rows", async () => {
+test("GET /tiles/tracks/:z/:x/:y.mvt carries every dataset column the shared filter reads into cand_rows", async () => {
   // The shared filter runs against cand_rows under the alias d, so every
-  // dataset column it reads must be selected there or Postgres 500s.
+  // d.<col> it emits must be selected there or Postgres 500s. Enable every
+  // filter that emits one, so a new filter column fails here, not in prod.
   db.queueRaw([{ st_asmvt: FAKE_TILE }]);
   await agent.get("/tiles/tracks/6/20/20.mvt").query({
     timeMin: "2020-01-01T00:00:00Z",
     timeMax: "2020-02-01T00:00:00Z",
     realtimeOnly: "true",
+    search: "temperature",
+    datasetPKs: "1",
+    excludeDatasetPKs: "2",
+    obisNodes: "n",
+    erddapServers: "https://e",
+    obisCatalogues: "c",
+    excludeErddapServers: "https://x",
+    excludeObisNodes: "m",
+    excludeObisCatalogues: "d",
   });
   const sql = db.queries[0];
   const candRows = sql.slice(
     sql.indexOf("cand_rows AS"),
     sql.indexOf("cand AS"),
   );
-  for (const col of ["coverage_time_max", "verified_at", "cdm_data_type"]) {
-    assert.match(candRows, new RegExp(`d\\.${col}\\b`));
+  const filter = sql.slice(sql.indexOf("cand AS"), sql.indexOf("pts AS"));
+  const used = new Set([...filter.matchAll(/\bd\.(\w+)/g)].map((m) => m[1]));
+  for (const col of ["search_tsv", "coverage_time_max", "ckan_sources"]) {
+    assert.ok(used.has(col), `filter no longer emits d.${col}`);
   }
-  assert.match(sql, /dataset_is_realtime\(d\.coverage_time_max/);
+  for (const col of used) {
+    assert.match(
+      candRows,
+      new RegExp(`d\\.${col}\\b`),
+      `cand_rows lacks d.${col}`,
+    );
+  }
 });
 
 // /tiles/datasets must aggregate the same rows the tile did, one grouping
 // level finer.
 
-test("GET /tiles/datasets groups the tile's own rows by dataset", async () => {
+test("POST /tiles/datasets groups the tile's own rows by dataset", async () => {
   db.queueRaw([{ pk: 111, count: 1115 }]);
   const res = await agent
-    .get("/tiles/datasets")
-    .query({ z: 6, metric: "days", hexes: "970" });
+    .post("/tiles/datasets")
+    .query({ z: 6, metric: "days" })
+    .send({ hexes: [970] });
 
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, [{ pk: 111, count: 1115 }]);
@@ -249,11 +305,12 @@ test("GET /tiles/datasets groups the tile's own rows by dataset", async () => {
   assert.doesNotMatch(sql, /GROUPING SETS/);
 });
 
-test("GET /tiles/datasets at point zoom buckets on the point, not a hex", async () => {
+test("POST /tiles/datasets at point zoom buckets on the point, not a hex", async () => {
   db.queueRaw([]);
   await agent
-    .get("/tiles/datasets")
-    .query({ z: 10, metric: "days", points: "42" });
+    .post("/tiles/datasets")
+    .query({ z: 10, metric: "days" })
+    .send({ points: [42] });
 
   const sql = db.queries[0];
   assert.match(sql, /point_pk = ANY\(/);
@@ -263,11 +320,25 @@ test("GET /tiles/datasets at point zoom buckets on the point, not a hex", async 
   assert.doesNotMatch(sql, /FROM cde\.obis_cells/);
 });
 
-test("GET /tiles/datasets source=cells asks the coverage layer's sources", async () => {
+test("POST /tiles/datasets takes a dense coverage cell's every marker", async () => {
+  db.queueRaw([]);
+  // Past what the old query-string form allowed (2000 chars).
+  const points = Array.from({ length: 3000 }, (_, i) => 10000 + i);
+  const res = await agent
+    .post("/tiles/datasets")
+    .query({ z: 9, metric: "days" })
+    .send({ points });
+
+  assert.equal(res.status, 200);
+  assert.equal(db.queries.length, 1);
+});
+
+test("POST /tiles/datasets source=cells asks the coverage layer's sources", async () => {
   db.queueRaw([]);
   await agent
-    .get("/tiles/datasets")
-    .query({ z: 10, metric: "days", hexes: "970", source: "cells" });
+    .post("/tiles/datasets")
+    .query({ z: 10, metric: "days", source: "cells" })
+    .send({ hexes: [970] });
 
   const sql = db.queries[0];
   // /tiles/cells never reads profiles, and stays on hexes at any zoom.
@@ -275,28 +346,39 @@ test("GET /tiles/datasets source=cells asks the coverage layer's sources", async
   assert.match(sql, /FROM cde\.trajectory_hexes/);
 });
 
-test("GET /tiles/datasets honours the layer switches the tile was drawn with", async () => {
+test("POST /tiles/datasets honours the layer switches the tile was drawn with", async () => {
   db.queueRaw([]);
-  await agent.get("/tiles/datasets").query({
-    z: 6,
-    metric: "days",
-    hexes: "970",
-    includeTrajectory: "false",
-  });
+  await agent
+    .post("/tiles/datasets")
+    .query({ z: 6, metric: "days", includeTrajectory: "false" })
+    .send({ hexes: [970] });
 
   assert.doesNotMatch(db.queries[0], /FROM cde\.trajectory_hexes/);
 });
 
-test("GET /tiles/datasets requires buckets and rejects junk in the pk lists", async () => {
-  const noBuckets = await agent.get("/tiles/datasets").query({ z: 6 });
+test("POST /tiles/datasets requires buckets and rejects junk in the pk lists", async () => {
+  const noBuckets = await agent.post("/tiles/datasets").query({ z: 6 });
   assert.equal(noBuckets.status, 400);
 
   const junk = await agent
-    .get("/tiles/datasets")
-    .query({ z: 6, hexes: "970; DROP TABLE cde.datasets" });
+    .post("/tiles/datasets")
+    .query({ z: 6 })
+    .send({ hexes: ["970; DROP TABLE cde.datasets"] });
   assert.equal(junk.status, 400);
 
-  const noZoom = await agent.get("/tiles/datasets").query({ hexes: "970" });
+  const notAList = await agent
+    .post("/tiles/datasets")
+    .query({ z: 6 })
+    .send({ hexes: "970" });
+  assert.equal(notAList.status, 400);
+
+  const tooMany = await agent
+    .post("/tiles/datasets")
+    .query({ z: 6 })
+    .send({ hexes: Array.from({ length: 10001 }, (_, i) => i) });
+  assert.equal(tooMany.status, 400);
+
+  const noZoom = await agent.post("/tiles/datasets").send({ hexes: [970] });
   assert.equal(noZoom.status, 400);
 
   assert.equal(db.queries.length, 0);

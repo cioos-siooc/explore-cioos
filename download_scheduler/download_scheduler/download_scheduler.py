@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import pathlib
+import shutil
 import time
 import traceback
 
@@ -11,7 +12,7 @@ from cioos_downloader import downloader_wrapper
 from cioos_downloader.download_erddap import FORMATS
 from cioos_downloader.package import REASONS
 from dotenv import load_dotenv
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import Environment, FileSystemLoader, select_autoescape
 from loguru import logger
 from sentry_sdk.integrations.loguru import LoguruIntegration
 from sqlalchemy import create_engine, text
@@ -23,7 +24,7 @@ this_directory = pathlib.Path(__file__).parent.absolute()
 schema_path = os.path.join(this_directory, "templates")
 
 template_loader = FileSystemLoader(searchpath=schema_path)
-template_env = Environment(loader=template_loader)
+template_env = Environment(loader=template_loader, autoescape=select_autoescape(["html.j2"]))
 
 envs = os.environ
 
@@ -87,7 +88,7 @@ def get_a_download_job():
     return row
 
 
-def email_user(email, status, zip_filename, downloader_output, language):
+def email_user(email, status, zip_filename, downloader_output, language, explorer_url=None):
     """
     Send the user a success/failed message
     """
@@ -134,7 +135,7 @@ def email_user(email, status, zip_filename, downloader_output, language):
                     "reason_fr": REASONS["fr"]["fallback"].format(format=requested),
                 }]
 
-            out = {"source_label": source_label, "source_url": source_url}
+            out = {"label": label, "source_label": source_label, "source_url": source_url}
             if dataset["ckan_id"]:
                 out["ckan_url"] = (
                     "https://catalogue.cioos.ca/dataset/" + dataset["ckan_id"]
@@ -169,34 +170,36 @@ def email_user(email, status, zip_filename, downloader_output, language):
 
     template_name = "completed" if status == "over-limit" else status
 
-    language_list = ["en", "fr"] if language == "en" else ["fr", "en"]
+    lang = "fr" if language == "fr" else "en"
 
-    subject = []
-    body = []
+    app_url = envs.get("APP_URL", "https://explore.cioos.ca").rstrip("/")
+    context = {
+        "lang": lang,
+        "app_url": app_url,
+        # Reopens the explorer on the selection; jobs queued before web-api stored it lack one.
+        "search_url": explorer_url or app_url,
+        # The explorer opens its feedback form on ?feedback.
+        "feedback_url": f"{app_url}/?lang={lang}&feedback",
+        "dataset_urls": dataset_urls,
+        "download_url": download_url,
+        "status": status,
+        "failed_datasets": failed_datasets,
+        "fallback_datasets": fallback_datasets,
+        "retention_days": DOWNLOAD_RETENTION_DAYS,
+    }
 
-    for language_option in language_list:
-        template = template_env.get_template(f"{template_name}-{language_option}.j2")
+    body_text = "".join(
+        template_env.get_template(name).render(**context) for name in (f"{template_name}-{lang}.j2", "footer.j2")
+    )
+    subject_text = email_subject[status][lang]
 
-        body += [
-            template.render(
-                dataset_urls=dataset_urls,
-                download_url=download_url,
-                status=status,
-                failed_datasets=failed_datasets,
-                fallback_datasets=fallback_datasets,
-                retention_days=DOWNLOAD_RETENTION_DAYS,
-            )
-        ]
-        subject += [email_subject[status][language_option]]
+    body_html = template_env.get_template("email.html.j2").render(
+        **context,
+        subject=subject_text,
+        logo_url=f"{app_url}/cioos-logo-email-{lang}.png",
+    )
 
-    template = template_env.get_template("footer.j2")
-    footer = template.render()
-
-    language_divider = "\n\n================================\n\n"
-    body_text = language_divider.join(body) + footer
-    subject_text = " / ".join(subject)
-
-    send_email(email, body_text, subject_text)
+    send_email(email, body_text, subject_text, body_html)
 
 
 def run_download(row):
@@ -289,7 +292,8 @@ def run_download(row):
         status,
         zip_filename,
         downloader_output,
-        downloader_input["user_query"]["language"],
+        user_query["language"],
+        user_query.get("explorer_url"),
     )
 
     return status
@@ -480,6 +484,22 @@ def delete_expired_downloads():
         sentry_sdk.capture_exception()
     if deleted:
         logger.info("Deleted {} expired downloads", deleted)
+
+
+def delete_abandoned_job_folders():
+    """Remove the working folders of downloads whose process was killed; never
+    raises. Call it between jobs only: a running job's folder looks the same."""
+    removed = 0
+    try:
+        for path in pathlib.Path().glob(downloader_wrapper.JOB_FOLDER_PREFIX + "*"):
+            if path.is_dir():
+                shutil.rmtree(path)
+                removed += 1
+    except OSError:
+        logger.exception("Could not delete abandoned download folders")
+        sentry_sdk.capture_exception()
+    if removed:
+        logger.info("Deleted {} abandoned download folders", removed)
 
 
 def update_download_jobs(pk, row, session=None):

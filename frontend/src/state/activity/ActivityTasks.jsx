@@ -10,6 +10,7 @@ import { useSelection } from "../selection/SelectionProvider.jsx";
 const MAP_LAYER_LABEL_KEYS = {
   observations: "activityLayerObservations",
   tracks: "activityLayerTracks",
+  basemap: "activityLayerBasemap",
   bathymetry: "activityLayerBathymetry",
   imagery: "activityLayerImagery",
   griddap: "activityLayerGriddap",

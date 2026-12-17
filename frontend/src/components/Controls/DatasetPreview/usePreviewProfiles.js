@@ -16,13 +16,15 @@ import { server } from "../../../config.js";
 // the ~1.1 MB of plotly is still downloading.
 //
 // A TimeSeriesProfile harvested per cast is a record that is one cast: the list
-// is then its station's, and `current` names the cast /preview draws by default.
+// is then its station's, as are /preview's rows.
 //
 // A failure is not an error state: no steps means no slider, and the plot is
 // exactly what it was before this existed. /preview reports anything that is
 // genuinely wrong with the record.
 
 const NO_PROFILES = { column: null, steps: [], count: 0, truncated: false };
+// Only the loading screen reads `pending`; everything else sees no profiles.
+const PENDING_PROFILES = { ...NO_PROFILES, pending: true };
 
 // \u0000 cannot occur in either half, so no pair of ids can collide.
 const keyFor = (datasetId, recordId) =>
@@ -61,7 +63,12 @@ export default function usePreviewProfiles(datasetId, recordId) {
   }, [recordKey, datasetId, recordId]);
 
   return useMemo(
-    () => (loaded.key === recordKey ? loaded.profiles : NO_PROFILES),
+    () =>
+      loaded.key === recordKey
+        ? loaded.profiles
+        : recordKey
+          ? PENDING_PROFILES
+          : NO_PROFILES,
     [loaded, recordKey],
   );
 }

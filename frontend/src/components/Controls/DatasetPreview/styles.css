@@ -9,7 +9,13 @@
   /* A definite height, not max-height: the plot sizes from this container, so a
    * content-sized modal would grow in visible steps (plot -> modal -> budget).
    * Definite all the way down, so the plot's pane row can use it as a % basis. */
-  height: calc(100vh - 2 * var(--cioos-space-lg, 16px));
+  height: min(1100px, calc(100vh - 2 * var(--cioos-space-lg)));
+}
+
+/* Wider than the shared .modal-xl (1140px): the plot shares its row with the
+   parameters pane. */
+.dataPreviewModal .modal-dialog {
+  max-width: min(1600px, calc(100vw - 2 * var(--cioos-space-lg)));
 }
 
 .dataPreviewModal .modal-body {
@@ -32,25 +38,6 @@
    of rounding; its panes scroll for themselves. */
 .tableAndPlotGridItem.tableAndPlot:has(> .datasetPreviewPlotPanes) {
   overflow: hidden;
-}
-
-.backButton {
-  text-align: center;
-  border: 2px solid var(--cioos-hairline);
-  border-radius: 10px;
-  justify-content: space-between;
-  padding: 5px;
-  margin-right: 10px;
-  min-width: fit-content;
-}
-
-.backButton:hover {
-  background-color: var(--cioos-teal-light);
-  cursor: pointer;
-}
-
-.backButton svg {
-  margin-right: 5px;
 }
 
 .tableAndPlotGridContainer {
@@ -97,12 +84,84 @@
   box-shadow: var(--cioos-focus);
 }
 
-/* Without a floor the container is at its minimum when Plotly measures it.
-   Reserves the panes' box so the modal does not jump when the chunk lands. */
-.datasetPreviewPlotLoading {
-  display: grid;
+/* Loading and failure share the splash's shape: one mark, words beneath.
+   The floor matters while loading: without it the container is at its minimum
+   when Plotly measures it, and the modal jumps when the chunk lands. */
+.previewStatus {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--cioos-space-md);
   height: 100%;
   min-height: 320px;
+  padding: var(--cioos-space-lg);
+  text-align: center;
+  color: var(--cioos-primary);
+}
+
+.previewStatusSteps,
+.previewStatusDetail,
+.previewStatusQuery {
+  max-width: 60ch;
+  font-size: var(--cioos-font-size-xs);
+  color: var(--cioos-ink-60);
+}
+
+.previewStatus-error {
+  color: var(--cioos-ink-80);
+}
+
+.previewStatus-error > svg {
+  color: var(--cioos-error-700);
+}
+
+.previewStatusMessage {
+  max-width: 60ch;
+  margin: 0;
+}
+
+.previewStatusDetail {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.previewStatusRetry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px solid var(--cioos-hairline);
+  border-radius: var(--cioos-radius-pill);
+  background-color: var(--cioos-white);
+  color: var(--cioos-primary-800);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--cioos-transition-fast);
+}
+
+.previewStatusRetry:hover {
+  background-color: var(--cioos-surface-2);
+}
+
+.previewStatusRetry:focus-visible {
+  outline: none;
+  box-shadow: var(--cioos-focus);
+}
+
+/* A URL runs to hundreds of characters; it wraps anywhere and stays a small
+   footnote under the steps rather than the headline. */
+.previewStatusQuery {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+}
+
+.previewStatusQuery a {
+  font-family: ui-monospace, monospace;
+  overflow-wrap: anywhere;
+  color: var(--cioos-primary-800);
 }
 
 /* Why a record refused to plot, in the plot's place. The columns it did find are
@@ -114,27 +173,17 @@
 }
 
 .datasetPreviewPlotBlockedColumns {
-  color: var(--cioos-text-muted, #666);
-  font-size: 0.9em;
+  color: var(--cioos-ink-60);
+  font-size: var(--cioos-font-size-sm);
   overflow-wrap: anywhere;
-}
-
-.datasetPreviewPlotLoading .cioosSkeleton {
-  height: auto;
-}
-
-.datasetPreviewTableSkeleton {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px 16px;
-  padding: 12px;
 }
 
 .dataPreviewModal .datasetPreviewPeriod,
 .dataPreviewModal .datasetPreviewSample {
   display: block;
   margin-top: 4px;
-  font-size: 0.8em;
+  font-family: var(--cioos-font-body);
+  font-size: var(--cioos-font-size-sm);
   font-weight: normal;
   color: var(--cioos-ink-80);
 }
@@ -142,6 +191,48 @@
 /* The Plot / Table switch (ui/SegmentedToggle), wider than the pane's. */
 .previewViewToggle .toggleButton {
   min-width: 88px;
+}
+
+/* Paging a window of the record, above the plot or table. */
+.previewWindowPager {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--cioos-space-xs);
+}
+
+/* Above the table, at the same left edge it has over the plot. */
+.tableAndPlot > .previewWindowPager {
+  padding-bottom: var(--cioos-space-xs);
+}
+
+.previewWindowButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border: 1px solid var(--cioos-hairline);
+  border-radius: var(--cioos-radius-pill);
+  background-color: var(--cioos-white);
+  color: var(--cioos-primary-800);
+  font-size: var(--cioos-font-size-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--cioos-transition-fast);
+}
+
+.previewWindowButton:hover:not(:disabled) {
+  background-color: var(--cioos-surface-2);
+}
+
+.previewWindowButton:disabled {
+  color: var(--cioos-ink-40);
+  cursor: default;
+}
+
+.previewWindowButton:focus-visible {
+  outline: none;
+  box-shadow: var(--cioos-focus);
 }
 
 /* Phones take the whole screen: the plot needs every pixel, and a framed
@@ -160,9 +251,10 @@
     border-radius: 0;
   }
 
+  /* The figure carries its own margins; the body adds none beside them. */
   .dataPreviewModal .modal-body {
-    padding: var(--cioos-space-sm) var(--cioos-space-md)
-      max(var(--cioos-space-sm), env(safe-area-inset-bottom));
+    padding: var(--cioos-space-xs) var(--cioos-space-xs)
+      max(var(--cioos-space-xs), env(safe-area-inset-bottom));
   }
 
   .dataPreviewModal .datasetTitle {
@@ -182,18 +274,129 @@
     white-space: nowrap;
   }
 
+  /* Two lines for the dataset's name: siblings in a catalogue often differ
+     only at the end ("… 0706a", "… 0706b"), which one line cuts off. */
+  .dataPreviewModal .datasetTitle > .datasetPreviewDatasetTitle {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+  }
+
   .dataPreviewModal .datasetPreviewPeriod,
   .dataPreviewModal .datasetPreviewSample {
     margin-top: 0;
   }
+}
 
-  /* Icon-only: the words stay for screen readers. */
-  .previewViewToggle .toggleButton {
-    min-width: 0;
-    padding: 0 8px;
+/* Portrait: who and what, then the close. */
+@media (max-width: 700px) {
+  .tableAndPlotGridContainer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: var(--cioos-space-sm);
+  }
+}
+
+/* Phones: the close at a fingertip's size, and the plot's tools in a bar along
+   the bottom edge, in thumb reach, each an icon over its name. */
+@media (max-width: 700px), (max-height: 500px) {
+  .dataPreviewModal .modal-header .closeButton {
+    width: 40px;
+    height: 40px;
   }
 
-  .previewViewToggle .toggleLabel {
+  /* The bar under it takes the home indicator's inset instead. */
+  .dataPreviewModal .modal-body:has(+ .previewBottomBar) {
+    padding-bottom: var(--cioos-space-xs);
+  }
+
+  .previewBottomBar {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cioos-space-sm);
+    padding: var(--cioos-space-xs) var(--cioos-space-sm)
+      max(var(--cioos-space-xs), env(safe-area-inset-bottom));
+    border-top: 1px solid var(--cioos-hairline);
+    background-color: var(--cioos-white);
+  }
+
+  .previewBottomBar .previewWindowPager,
+  .previewBottomBarViews {
+    display: flex;
+    align-items: center;
+    gap: var(--cioos-space-xs);
+  }
+
+  /* The views sit at the right edge even when there is no paging. */
+  .previewBottomBarViews {
+    margin-left: auto;
+  }
+
+  .previewBarButton,
+  .previewBottomBar .previewWindowButton {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-width: 64px;
+    min-height: 48px;
+    padding: var(--cioos-space-xs) var(--cioos-space-sm);
+    border: 0;
+    border-radius: var(--cioos-radius-sm);
+    background: none;
+    color: var(--cioos-primary-800);
+    font-size: var(--cioos-font-size-xs);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color var(--cioos-transition-fast);
+  }
+
+  /* A tap leaves :hover stuck on a touch screen, tinting the last button. */
+  @media (hover: none) {
+    .previewBottomBar .previewWindowButton:hover:not(:disabled) {
+      background-color: transparent;
+    }
+  }
+
+  @media (hover: hover) {
+    .previewBarButton:hover,
+    .previewBottomBar .previewWindowButton:hover:not(:disabled) {
+      background-color: var(--cioos-surface-2);
+    }
+  }
+
+  .previewBarButton:focus-visible,
+  .previewBottomBar .previewWindowButton:focus-visible {
+    outline: none;
+    box-shadow: var(--cioos-focus);
+  }
+
+  .previewBottomBar .previewWindowButton:disabled {
+    color: var(--cioos-ink-40);
+  }
+
+  /* Latest names itself before its icon; in the bar the icon leads. */
+  .previewBottomBar .previewWindowButton svg {
+    order: -1;
+    width: 18px;
+    height: 18px;
+  }
+}
+
+/* A landscape phone has height for neither the labels nor a 48px bar. */
+@media (max-height: 500px) {
+  .previewBarButton,
+  .previewBottomBar .previewWindowButton {
+    min-height: 40px;
+  }
+
+  .previewBottomBar :is(.previewBarLabel, .previewWindowLabel) {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -203,19 +406,57 @@
   }
 }
 
-/* Portrait: the view switch, who and what, then the actions, on one row. */
-@media (max-width: 700px) {
-  .tableAndPlotGridContainer {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
-    align-items: center;
-    gap: var(--cioos-space-sm);
-  }
+.tableAndPlotGridContainer .erddapGraphPopover {
+  flex: 0 0 auto;
+}
 
-  .tableAndPlotGridContainer .copyLinkButton {
-    width: 32px;
-    height: 32px;
-  }
+.erddapGraphPopover .dropdown-toggle::after {
+  content: none;
+}
+
+.erddapGraphMenu {
+  width: min(320px, calc(100vw - 32px));
+}
+
+.erddapGraphMenu .dropdownDialog {
+  max-height: min(60vh, 420px);
+  padding: var(--cioos-space-sm) var(--cioos-space-md);
+}
+
+.erddapGraphHeading {
+  margin: 0 0 4px;
+  font-size: var(--cioos-font-size-sm);
+  font-weight: 600;
+  color: var(--cioos-ink);
+}
+
+.erddapGraphHelp {
+  margin: 0 0 var(--cioos-space-sm);
+  font-size: var(--cioos-font-size-xs);
+  color: var(--cioos-ink-80);
+}
+
+.erddapGraphList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.erddapGraphLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--cioos-font-size-xs);
+  font-weight: 600;
+  color: var(--cioos-primary-800);
+}
+
+.erddapGraphLink:focus-visible {
+  outline: none;
+  box-shadow: var(--cioos-focus);
 }
 
 /* The map view's stand-in for the modal: top right, clear of the datasets

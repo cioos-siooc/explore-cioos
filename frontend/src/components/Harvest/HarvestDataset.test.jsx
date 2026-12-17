@@ -78,6 +78,35 @@ describe("HarvestDataset", () => {
     expect(table).toHaveTextContent("success");
   });
 
+  it("shows a cde_ingest=false opt-out as an info notice, not an error", async () => {
+    installMockHarvestFetch({
+      [PATH]: {
+        history: [
+          {
+            ...LATEST,
+            status: "skipped",
+            reason_code: "INGEST_FLAG_FALSE",
+            error_message: "Excluded on purpose",
+          },
+        ],
+        meta: null,
+        erddap_url: "https://erddap.example.com/erddap",
+      },
+    });
+    renderDataset();
+    await waitFor(() =>
+      expect(
+        document.querySelector(".harvest-latest-card"),
+      ).toBeInTheDocument(),
+    );
+    const card = document.querySelector(".harvest-latest-card");
+    expect(card).toHaveTextContent("Excluded (cde_ingest=false)");
+    expect(card.querySelector(".harvest-info-box")).toHaveTextContent(
+      "Excluded on purpose",
+    );
+    expect(card.querySelector(".harvest-error-box")).toBeNull();
+  });
+
   it("shows the request URLs, marking the last one failed when the attempt errored", async () => {
     installMockHarvestFetch({
       [PATH]: {

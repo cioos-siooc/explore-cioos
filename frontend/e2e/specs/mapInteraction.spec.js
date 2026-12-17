@@ -33,13 +33,6 @@ const EMPTY = { lon: -105, lat: 60 };
 const openAt = async (page, { lon, lat }, extra = "", zoom = 2.75) => {
   await page.goto(`/?lat=${lat}&lon=${lon}&zoom=${zoom}&lang=en${extra}`);
   await waitForMapReady(page);
-  // The card stands aside while the datasets sidebar is open, and the sidebar
-  // starts open on a wide screen.
-  const sidebar = page.getByTestId("sidebar-datasets");
-  if ((await sidebar.getAttribute("data-expanded")) === "true") {
-    await page.getByTestId("topbar-datasets-button").click();
-    await expect(sidebar).toHaveAttribute("data-expanded", "false");
-  }
 };
 
 const canvasCentre = async (page) => {
@@ -78,12 +71,13 @@ const clickUntil = async (page, at, expectation) => {
 };
 
 const chip = (page) => page.locator(".mapChip");
+const chipLines = (page) => page.locator(".mapChip .mapChipLine");
 
 const openCard = (page) => page.locator('[data-testid="feature-card"].open');
 
 const expectHexCard = async (page) => {
   const card = openCard(page);
-  await expect(card).toContainText("18 day(s) of data");
+  await expect(card).toContainText("18 days of data");
   await expect(card).toContainText("Bulk and Size-Fractionated Chlorophyll");
   await expect(card).toContainText(
     "Water Property Measurements from Conductivity-Temperature-Depth",
@@ -98,7 +92,47 @@ test.describe("pointing at the map", () => {
     await expect(async () => {
       await page.mouse.move(x + 1, y);
       await page.mouse.move(x, y);
-      await expect(page.locator(".mapChip")).toHaveText("18 day(s) of data", {
+      await expect(page.locator(".mapChip")).toHaveText("18 days of data", {
+        timeout: 1_000,
+      });
+    }).toPass({ timeout: 20_000 });
+  });
+
+  test("clears the old hex on zoom and picks it up again after panning", async ({
+    page,
+  }) => {
+    await openAt(page, HEX);
+    await hoverUntil(page, [0, 0], () =>
+      expect(chip(page)).toContainText("18 days of data", { timeout: 1000 }),
+    );
+    await page.mouse.wheel(0, 100);
+    await expect(chip(page)).toHaveCount(0);
+    await expect
+      .poll(() => Number(new URL(page.url()).searchParams.get("zoom")))
+      .toBeLessThan(2.75);
+    const { x, y } = await canvasCentre(page);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 55, y, { steps: 8 });
+    await page.waitForTimeout(200);
+    await page.mouse.up();
+    await expect
+      .poll(() => Number(new URL(page.url()).searchParams.get("lon")))
+      .toBeLessThan(HEX.lon - 1);
+    await hoverUntil(page, [55, 0], () =>
+      expect(chip(page)).toContainText("18 days of data", { timeout: 1000 }),
+    );
+  });
+
+  test("the hover chip follows a language switch", async ({ page }) => {
+    await openAt(page, HEX);
+    const { x, y } = await canvasCentre(page);
+    await page.locator(".languageSelector").first().click();
+    await expect(page).toHaveURL(/[?&]lang=fr/);
+    await expect(async () => {
+      await page.mouse.move(x + 1, y);
+      await page.mouse.move(x, y);
+      await expect(page.locator(".mapChip")).toHaveText("18 jours de données", {
         timeout: 1_000,
       });
     }).toPass({ timeout: 20_000 });
@@ -121,7 +155,7 @@ test.describe("pointing at the map", () => {
     await expect(async () => {
       await page.mouse.move(x + 1, y);
       await page.mouse.move(x, y);
-      await expect(page.locator(".mapChip")).toHaveText("18 day(s) of data", {
+      await expect(page.locator(".mapChip")).toHaveText("18 days of data", {
         timeout: 1_000,
       });
     }).toPass({ timeout: 20_000 });
@@ -211,7 +245,12 @@ test.describe("pointing at markers and tracks", () => {
   test("hovering a marker names its days of data", async ({ page }) => {
     await openScene(page);
     await hoverUntil(page, LONE_MARKER.at, () =>
-      expect(chip(page)).toHaveText("12 day(s) of data", { timeout: 1_000 }),
+      expect(chipLines(page)).toHaveText(
+        ["Surface vessel", "12 days of data"],
+        {
+          timeout: 1_000,
+        },
+      ),
     );
   });
 
@@ -227,14 +266,20 @@ test.describe("pointing at markers and tracks", () => {
 
   test("closing the dataset a marker opened leaves it closed", async ({
     page,
-  }) => {
-    // On a phone the list rises over the page the click opened. Closing the
-    // page from there must not hand Back an entry that reopens it.
+  }, testInfo) => {
+    // Closing must not hand Back an entry that reopens the dataset. A phone
+    // closes it from the map card, wider screens from the page.
     await openScene(page);
     await clickUntil(page, LONE_MARKER.at, () =>
       expect(page).toHaveURL(/[?&]dataset=/, { timeout: 1_000 }),
     );
-    await page.getByTestId("sidebar-close-dataset").click();
+    await page
+      .getByTestId(
+        testInfo.project.name === "mobile"
+          ? "dataset-map-card-close"
+          : "sidebar-close-dataset",
+      )
+      .click();
     await expect(page).not.toHaveURL(/[?&]dataset=/);
     await page.waitForTimeout(1_000);
     await expect(page).not.toHaveURL(/[?&]dataset=/);
@@ -248,7 +293,7 @@ test.describe("pointing at markers and tracks", () => {
       expect(openCard(page)).toBeVisible({ timeout: 1_000 }),
     );
     const card = openCard(page);
-    await expect(card).toContainText("40 day(s) of data");
+    await expect(card).toContainText("40 days of data");
     await expect(card.getByTestId("dataset-card")).toHaveCount(2);
     // A marker is a place, not a neighbourhood: no "nearby" qualifier.
     await expect(card).not.toContainText("nearby");
@@ -276,7 +321,9 @@ test.describe("pointing at markers and tracks", () => {
   }) => {
     await openScene(page);
     await hoverUntil(page, CROSSED_MARKER.at, () =>
-      expect(chip(page)).toHaveText("5 day(s) of data", { timeout: 1_000 }),
+      expect(chipLines(page)).toHaveText(["Surface vessel", "5 days of data"], {
+        timeout: 1_000,
+      }),
     );
   });
 
@@ -327,10 +374,16 @@ test.describe("pointing at gridded coverage", () => {
     );
   });
 
-  test("a marker keeps the hover over a grid", async ({ page }) => {
+  test("a marker keeps the hover over a grid and names the grids", async ({
+    page,
+  }) => {
+    // Only grid B reaches CROSSED_MARKER.
     await openScene(page, "&griddap=true");
     await hoverUntil(page, CROSSED_MARKER.at, () =>
-      expect(chip(page)).toHaveText("5 day(s) of data", { timeout: 1_000 }),
+      expect(chipLines(page)).toHaveText(
+        ["Surface vessel", "5 days of data", "Grid: Synthetic grid B"],
+        { timeout: 1_000 },
+      ),
     );
   });
 
@@ -420,6 +473,18 @@ test.describe("drawing a spatial filter", () => {
     await expect(openCard(page)).toHaveCount(0);
   });
 
+  test("a shared area without a camera opens framed on the area", async ({
+    page,
+  }) => {
+    await page.goto("/?lang=en&latMin=49&lonMin=-126&latMax=51&lonMax=-122");
+    await waitForMapReady(page);
+    await expect(page).toHaveURL(/[?&]lat=/);
+    const params = new URL(page.url()).searchParams;
+    expect(Number(params.get("zoom"))).toBeGreaterThan(4);
+    expect(Number(params.get("lat"))).toBeGreaterThan(48);
+    expect(Number(params.get("lat"))).toBeLessThan(52);
+  });
+
   test("a shared box comes back editable, and stays a box", async ({
     page,
   }) => {
@@ -432,6 +497,12 @@ test.describe("drawing a spatial filter", () => {
     // Only a shape the draw control holds has corners to drag: moving one
     // rewrites the bounds, and the rectangle mode drags its neighbours along
     // so it never turns into a free-form polygon.
+    // It rests as an outline: one click selects it, a second shows the corners.
+    const edge = await sceneAt(page, [-50, -60]);
+    for (let i = 0; i < 2; i += 1) {
+      await page.mouse.click(edge.x, edge.y);
+      await page.waitForTimeout(300);
+    }
     // One drag, not a retried one: the bounds land a debounce after mouseup,
     // and a second drag would start from where the corner used to be.
     const corner = await sceneAt(page, [100, -60]);

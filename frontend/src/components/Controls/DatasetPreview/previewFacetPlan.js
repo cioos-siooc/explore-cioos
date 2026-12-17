@@ -8,6 +8,7 @@
 import {
   idVariablesFor,
   isDownwardVertical,
+  isPresent,
   isTimeLike,
   measurementsOf,
   preferWithData,
@@ -24,6 +25,10 @@ import {
 
 export const COLUMNS = "columns"; // profiles: panels across, shared Y
 export const ROWS = "rows"; // timeseries: panels stacked, shared X
+
+// A colour list naming no column: every panel shaded by its own values, opted
+// into from the pane. `*` cannot occur in an ERDDAP variable name.
+export const SELF_COLOR = "*";
 
 const find = (variables, predicate) => (variables || []).find(predicate);
 
@@ -89,6 +94,20 @@ const TRACK_AXIS_COLUMNS = [
   TOTAL_DISTANCE_TRAVELED_COLUMN,
   EUCLIDEAN_DISTANCE_COLUMN,
 ];
+// Time or a track: the axes a record runs along.
+export const isAlongAxis = (variable) =>
+  Boolean(variable) &&
+  (TRACK_AXIS_COLUMNS.includes(variable.columnName) || isTimeLike(variable));
+
+// Several colour columns repeat the panels down when time or a track runs
+// across them (wide plots), across when a depth runs down them (tall ones),
+// otherwise as the cdm_data_type's layout says.
+export function colorRowsFor(plan, xVariables, yVariables) {
+  if (xVariables.some(isAlongAxis)) return true;
+  if (yVariables.some(isDownwardVertical)) return false;
+  return Boolean(plan && plan.colorRows);
+}
+
 const trackLeadingAxes = (variables) =>
   TRACK_AXIS_COLUMNS.map((columnName) =>
     find(variables, (variable) => variable.columnName === columnName),
@@ -105,8 +124,11 @@ const timeLeadingAxis = (variables) => [timeCoordinateOf(variables)];
 // excluded from the panel set, so "variable 1 on x, the rest as panels" falls
 // out of pointing the shared axis at a measurement.
 //
-// `colorPlot` marks the records holding many profiles: a filled section needs
-// several of them side by side.
+// `colorRows` stacks several colour columns as rows of the panel grid rather
+// than columns when the axes drawn do not decide it (colorRowsFor).
+// `sectionVerticalFor` names the depth a record opens as a section against:
+// time (else its track) across, depth down, shaded by its EOVs. A glider is
+// published as a plain Trajectory, so a track whose depth varies is one too.
 const CDM_LAYOUTS = {
   Profile: {
     defaultPanelCount: 3,
@@ -120,7 +142,8 @@ const CDM_LAYOUTS = {
     wanted: "vertical",
     sharedAxisFor: verticalCoordinate,
     leadingAxesFor: timeLeadingAxis,
-    colorPlot: true,
+    colorRows: true,
+    sectionVerticalFor: verticalCoordinate,
   },
   TrajectoryProfile: {
     defaultPanelCount: 3,
@@ -128,7 +151,8 @@ const CDM_LAYOUTS = {
     wanted: "vertical",
     sharedAxisFor: verticalCoordinate,
     leadingAxesFor: trackLeadingAxes,
-    colorPlot: true,
+    colorRows: true,
+    sectionVerticalFor: verticalCoordinate,
   },
   TimeSeries: {
     defaultPanelCount: 3,
@@ -143,6 +167,10 @@ const CDM_LAYOUTS = {
     wanted: "track",
     sharedAxisFor: trackAxisFor,
     leadingAxesFor: trackLeadingAxes,
+    sectionVerticalFor: (variables) => {
+      const vertical = verticalCoordinate(variables);
+      return vertical && vertical.varies ? vertical : null;
+    },
   },
   Point: {
     orientation: ROWS,
@@ -150,6 +178,10 @@ const CDM_LAYOUTS = {
     sharedAxisFor: (variables) => preferWithData(measurementsOf(variables))[0],
   },
 };
+
+// A line joining a section's casts zigzags across it.
+const SECTION_MODE = "markers";
+const SECTION_COLOR_COUNT = 3;
 
 const layoutFor = (dataset) =>
   CDM_LAYOUTS[(dataset && dataset.cdm_data_type) || ""] || null;
@@ -200,34 +232,6 @@ export function colorCandidatesFor(variables) {
   return [...coordinatesOf(variables), ...measurementsOf(variables)].filter(
     (variable) => variable.isNumeric || isTimeLike(variable),
   );
-}
-
-// The colour plot's X and Y when the link names neither: every panel draws Y
-// against X and is shaded by its own variable, so the two are the record's
-// "where" — time (or the track) across, depth down. A profile's shared axis is
-// already that depth, a stack's is already that time.
-export function colorPlotAxesFor(dataset, variables, plan) {
-  if (!plan) return { x: null, y: null };
-  const layout = layoutFor(dataset);
-  const panelDefaults = plan.panelDefaults || [];
-  if (plan.orientation === COLUMNS) {
-    const leading =
-      layout && layout.leadingAxesFor
-        ? layout.leadingAxesFor(variables).filter(Boolean)
-        : [];
-    const across = leading[0] || timeCoordinateOf(variables);
-    return { x: (across && across.columnName) || null, y: plan.sharedAxis };
-  }
-  const notTaken = (variable) =>
-    variable.columnName !== plan.sharedAxis &&
-    !panelDefaults.includes(variable.columnName);
-  const down =
-    verticalCoordinate(variables) ||
-    preferWithData(measurementsOf(variables).filter(notTaken))[0];
-  return {
-    x: plan.sharedAxis,
-    y: down && down.columnName !== plan.sharedAxis ? down.columnName : null,
-  };
 }
 
 // Where a measurement was taken, never what it measured. Excluded from the
@@ -320,8 +324,18 @@ function isLinearIn(data, variable, shared) {
   return Math.abs(cov) / Math.sqrt(varX * varY) > LINEAR_R;
 }
 
+// Weather a buoy logs beside the ocean: never mapped to an EOV, so without this a
+// station whose columns start with wind opened on wind, not on the water.
+const ATMOSPHERIC =
+  /^(wind|eastward_wind|northward_wind|air_|surface_air|dew_point|relative_humidity|precipitation|rainfall|visibility)/;
+const isAtmospheric = (variable) =>
+  ATMOSPHERIC.test(variable.standardName || "") ||
+  /\b(wind|air temp|humidity|barometric)/i.test(
+    `${variable.columnName} ${variable.longName || ""}`.replace(/_/g, " "),
+  );
+
 // An EOV first: the dataset's first_eov_column when plottable, else any column
-// mapped to an EOV, else the first candidate. Up to `count` of them when the
+// mapped to an EOV, else the first candidate that is not weather. Up to `count` of them when the
 // rows show which vary — leaving out depth, pressure, straight lines and a
 // second column of an already-picked standard_name (a backup sensor, a second
 // calibration); otherwise, or when none is left, the single first pick.
@@ -339,10 +353,12 @@ function defaultPanelsFor(dataset, variables, data, shared, count) {
         (variable) => variable.columnName === dataset.first_eov_column,
       )) ||
     candidates.find(isEov) ||
+    candidates.find((variable) => !isAtmospheric(variable)) ||
     candidates[0];
   const ordered = uniqueColumns([
     preferred,
     ...candidates.filter(isEov),
+    ...candidates.filter((variable) => !isAtmospheric(variable)),
     ...candidates,
   ]);
   const varying = [];
@@ -378,9 +394,57 @@ export const PLOT_BLOCKED = {
   NO_MEASUREMENTS: "noMeasurements",
 };
 
+// Rows holding the column and at least one of the panels.
+const rowsSharedWith = (data, column, panels) =>
+  (data || []).filter(
+    (row) =>
+      isPresent(row[column]) && panels.some((panel) => isPresent(row[panel])),
+  ).length;
+
+// Read the same way as depth, so they win a tie.
+const METRE_LIKE_UNITS = new Set(["m", "dbar", "decibar"]);
+
+// A Slocum glider logs its navigation and its CTD on separate rows: depth on
+// one, temperature and pressure on the other. Drawn against a depth that never
+// shares a row with them, the panels hold no point, so the vertical column sharing the most rows with them stands in.
+// The vertical axis given when it already shares one, or nothing does better.
+export function colocatedVerticalFor(variables, data, vertical, panels) {
+  if (
+    !panels.length ||
+    !isDownwardVertical(find(variables, (v) => v.columnName === vertical)) ||
+    rowsSharedWith(data, vertical, panels)
+  ) {
+    return vertical;
+  }
+  let best = null;
+  let bestRows = 0;
+  (variables || []).forEach((variable) => {
+    if (
+      variable.columnName === vertical ||
+      panels.includes(variable.columnName) ||
+      !variable.isNumeric ||
+      !isDownwardVertical(variable)
+    ) {
+      return;
+    }
+    const rows = rowsSharedWith(data, variable.columnName, panels);
+    if (
+      rows > bestRows ||
+      (rows > 0 &&
+        rows === bestRows &&
+        METRE_LIKE_UNITS.has(variable.unit) &&
+        !METRE_LIKE_UNITS.has(best.unit))
+    ) {
+      best = variable;
+      bestRows = rows;
+    }
+  });
+  return best ? best.columnName : vertical;
+}
+
 // One walk, two readings: the plan when there is one, otherwise what stopped it.
 // Shared so the answer and the excuse can never disagree about what is missing.
-function planOrBlockerFor(dataset, variables, data) {
+function planOrBlockerFor(dataset, variables, data, oneProfile) {
   const columns = (variables || []).map((variable) => variable.columnName);
   const cdmDataType = (dataset && dataset.cdm_data_type) || "";
   const blocked = (code, rest) => ({
@@ -409,6 +473,50 @@ function planOrBlockerFor(dataset, variables, data) {
   );
   if (!panelDefaults.length) return blocked(PLOT_BLOCKED.NO_MEASUREMENTS);
 
+  const vertical =
+    layout.sectionVerticalFor && layout.sectionVerticalFor(variables);
+  const across =
+    vertical &&
+    (timeCoordinateOf(variables) ||
+      layout.leadingAxesFor(variables).find(Boolean));
+  if (across) {
+    const colorDefaults = defaultPanelsFor(
+      dataset,
+      variables,
+      data,
+      across,
+      SECTION_COLOR_COUNT,
+    ).filter((columnName) =>
+      colorCandidatesFor(variables).some(
+        (variable) => variable.columnName === columnName,
+      ),
+    );
+    // One cast of a section has no "across": it is drawn as a profile, each
+    // variable against depth, still shaded by the section's first colour.
+    if (oneProfile) {
+      return {
+        plan: {
+          ...planFrom(dataset, COLUMNS, vertical, variables, panelDefaults),
+          colorDefaults: colorDefaults.slice(0, 1),
+          defaultMode: SECTION_MODE,
+        },
+      };
+    }
+    const down = colocatedVerticalFor(
+      variables,
+      data,
+      vertical.columnName,
+      colorDefaults,
+    );
+    return {
+      plan: {
+        ...planFrom(dataset, ROWS, across, variables, [down]),
+        colorDefaults,
+        defaultMode: SECTION_MODE,
+      },
+    };
+  }
+
   return {
     plan: planFrom(
       dataset,
@@ -428,8 +536,10 @@ export function plotBlockerFor(dataset, variables, data) {
 // null when this record cannot be plotted — the caller shows the table, which is
 // what Grid and any unrecognised cdm_data_type get, and plotBlockerFor above
 // says which of the four reasons applied.
-export function facetPlanFor(dataset, variables, data) {
-  return planOrBlockerFor(dataset, variables, data).plan || null;
+// `oneProfile`: a single cast of a TimeSeriesProfile or TrajectoryProfile is
+// drawn, not the section.
+export function facetPlanFor(dataset, variables, data, { oneProfile } = {}) {
+  return planOrBlockerFor(dataset, variables, data, oneProfile).plan || null;
 }
 
 function planFrom(dataset, orientation, shared, variables, panelDefaults) {
@@ -444,6 +554,9 @@ function planFrom(dataset, orientation, shared, variables, panelDefaults) {
       (variable) => variable.columnName,
     ),
     panelDefaults,
+    colorDefaults: [],
+    colorRows: Boolean(layoutFor(dataset)?.colorRows),
+    defaultMode: null,
   };
 }
 
@@ -472,8 +585,4 @@ export function defaultVisFor(dataset) {
   const layout = layoutFor(dataset);
   if (!layout) return "table";
   return layout.defaultVis || "plot";
-}
-
-export function hasColorPlotFor(dataset) {
-  return Boolean(layoutFor(dataset)?.colorPlot);
 }

@@ -55,6 +55,11 @@ CREATE TABLE datasets (
     organizations text[],
     eovs text[],
     ckan_id text,
+    -- The CKAN organization that owns the record (SLGO, CIOOS Pacific, …).
+    ckan_owner text,
+    -- Who within the owner published it (Hakai Institute, …); the owner itself
+    -- when none of its institutes did (state/portals.js shows both levels).
+    ckan_sources text[],
     timeseries_id_variable text,
     profile_id_variable text,
     trajectory_id_variable text,
@@ -579,7 +584,7 @@ DROP TABLE IF EXISTS download_jobs;
 CREATE TABLE download_jobs (
     pk SERIAL PRIMARY KEY,
     time timestamp with time zone DEFAULT now(),
-    job_id text,
+    job_id text UNIQUE,
     email text,                                -- cleared 7 days after the job finishes
     email_domain text,                         -- kept, for usage statistics
     status text DEFAULT 'open'::text,

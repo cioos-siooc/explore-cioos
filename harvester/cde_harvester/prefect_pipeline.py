@@ -6,11 +6,12 @@ import os
 import shutil
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
+import sentry_sdk
 from dotenv import load_dotenv
 from prefect import flow, get_run_logger, task
 from prefect.client.orchestration import get_client
@@ -18,10 +19,12 @@ from prefect.client.schemas.actions import WorkPoolCreate
 from prefect.client.schemas.objects import ConcurrencyLimitConfig, ConcurrencyLimitStrategy
 from prefect.deployments import run_deployment
 from prefect.exceptions import ObjectNotFound
+from sentry_sdk.crons import monitor
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from cde_harvester.__main__ import main as harvester_main
+from cde_harvester.core import backup
 from cde_harvester.core import db as core_db
 from cde_harvester.core.config import (
     load_config,
@@ -472,14 +475,16 @@ class PrefectCDEPipeline:
             source_deployment_names.append(dep_name)
             logger.info("Per-source deployment registered: %s (source=%s)", dep_name, src)
 
-        rebuild_id = flow.from_source(
-            source=source_dir,
-            entrypoint="cde_harvester/prefect_pipeline.py:cde_rebuild_database_run",
-        ).deploy(
-            name="cde-rebuild-database",
-            work_pool_name=POOL_NAME,
-            cron=None,
-            job_variables=job_vars,
+        rebuild_id, backup_id, restore_id = (
+            flow.from_source(
+                source=source_dir,
+                entrypoint=f"cde_harvester/prefect_pipeline.py:{entrypoint}",
+            ).deploy(name=name, work_pool_name=POOL_NAME, cron=None, job_variables=job_vars)
+            for entrypoint, name in (
+                ("cde_rebuild_database_run", "cde-rebuild-database"),
+                ("cde_backup_database_run", "cde-backup-database"),
+                ("cde_restore_database_run", "cde-restore-database"),
+            )
         )
 
         # Registered after the per-source deployments it triggers.
@@ -504,8 +509,10 @@ class PrefectCDEPipeline:
         print(f"  uv run prefect worker start --pool {POOL_NAME} --type process")
         logger.info(
             "Deployments created: cde-harvester=%s cde-harvest-all=%s "
-            "populate-vernaculars=%s rebuild-database=%s per-source=%s",
-            harvest_id, orchestrator_id, vernaculars_id, rebuild_id, source_deployment_names,
+            "populate-vernaculars=%s rebuild-database=%s backup-database=%s "
+            "restore-database=%s per-source=%s",
+            harvest_id, orchestrator_id, vernaculars_id, rebuild_id, backup_id, restore_id,
+            source_deployment_names,
         )
         return harvest_id
 
@@ -653,6 +660,29 @@ def _run_lane(sources: list[str], triggered_by: str | None = None, force: bool =
     return [_trigger_source_harvest(src, triggered_by, force) for src in sources]
 
 
+HARVEST_MONITOR_SLUG = "cde-harvest-all"
+
+
+def _harvest_monitor():
+    """Sentry check-ins for the scheduled harvest; the monitor is created from
+    HARVESTER_CRON so Sentry flags a missed, failed or overrunning run."""
+    schedule = _cron_env("HARVESTER_CRON")
+    if not schedule:
+        return nullcontext()
+    return monitor(
+        monitor_slug=HARVEST_MONITOR_SLUG,
+        monitor_config={
+            "schedule": {"type": "crontab", "value": schedule},
+            # Prefect evaluates deployment crons in UTC.
+            "timezone": "UTC",
+            "checkin_margin": 60,
+            "max_runtime": 24 * 60,
+            "failure_issue_threshold": 1,
+            "recovery_threshold": 1,
+        },
+    )
+
+
 @flow(name="Harvest All Sources", log_prints=True)
 def cde_harvest_all_run(
     config_file: str = "/app/harvester/harvest_config.yaml",
@@ -663,6 +693,11 @@ def cde_harvest_all_run(
     """Scheduled fan-out: trigger one independent per-source harvest job per configured source
     (see _plan_lanes for the order), wait for all, and fail red if any did not complete
     (a failure doesn't cancel the others). `sources` narrows it to those configured sources."""
+    with _harvest_monitor():
+        _harvest_all(config_file, triggered_by, force, sources)
+
+
+def _harvest_all(config_file, triggered_by, force, sources):
     logger = _run_logger()
 
     config_file = resolve_harvest_config_file(config_file)
@@ -696,6 +731,16 @@ def cde_harvest_all_run(
     for r in results:
         logger.info("Source %s -> %s [%s] (flow_run=%s)",
                     r["source"], r["deployment"], r["state"], r.get("flow_run_id"))
+    # Even when some sources failed: the database is still the site's consistent
+    # serving state.
+    backup_error = None
+    try:
+        _backup_current_data()
+    except Exception as e:
+        logger.error("Could not back up the database: %s", e, exc_info=True)
+        sentry_sdk.capture_exception(e)
+        backup_error = e
+
     failed = [r for r in results if not r.get("completed")]
     if failed:
         raise RuntimeError(
@@ -705,8 +750,24 @@ def cde_harvest_all_run(
                 + (f" ({r['error']})" if r.get("error") else "")
                 for r in failed
             )
+            + (f"; the backup also failed: {backup_error}" if backup_error else "")
         )
+    if backup_error:
+        raise RuntimeError(
+            f"All {len(sources)} source(s) harvested, but the backup failed: {backup_error}"
+        ) from backup_error
     logger.info("All %d per-source harvest job(s) completed", len(sources))
+
+
+def _backup_current_data():
+    """Back up to CDE_BACKUP_URL; return the backup's URL, or None when unset or the
+    database is empty (an empty backup would become the latest one a restore picks)."""
+    base = backup.backup_url()
+    if not base or core_db.database_is_empty():
+        return None
+    url = backup.take_backup(base)
+    _run_logger().info("Database backed up to %s", url)
+    return url
 
 
 @flow(name="Populate Vernaculars", log_prints=True)
@@ -759,7 +820,8 @@ def cde_rebuild_database_run(
     For when a deploy changes the table layout: Postgres applies 1_schema.sql only on a
     fresh volume and db_migrate re-applies only the [3-9] function files.
 
-    ALL HARVESTED DATA IS LOST. `confirm` must be the database name (DB_NAME).
+    ALL HARVESTED DATA IS LOST; with CDE_BACKUP_URL set it is backed up first, and a
+    failed backup aborts the rebuild. `confirm` must be the database name (DB_NAME).
 
     run_harvest: trigger "Harvest All Sources" afterwards to repopulate.
     """
@@ -786,11 +848,17 @@ def cde_rebuild_database_run(
     finally:
         maint.dispose()
 
+    try:
+        backed_up = _backup_current_data()
+    except Exception as e:
+        raise RuntimeError(f"Could not back up the database; nothing was touched: {e}") from e
+
     engine = core_db.create_db_engine()
     try:
         report = rebuild_schema(engine)
     finally:
         engine.dispose()
+    report["backup"] = backed_up
 
     logger.info(
         "Schema rebuilt: %s + %s -> %d tables",
@@ -839,6 +907,68 @@ def deploy(pipeline):
     except Exception as e:
         logger.error("CDE Pipeline completed but deployment failed: %s", e)
         sys.exit(1)
+
+
+@flow(name="Back Up Database", log_prints=True)
+def cde_backup_database_run():
+    """pg_dump the database to CDE_BACKUP_URL/<timestamp>, emails removed. Harvest All
+    Sources and Rebuild Database also take one."""
+    if not backup.backup_url():
+        raise ValueError("CDE_BACKUP_URL is not set; there is nowhere to back up to")
+    url = _backup_current_data()
+    if not url:
+        _run_logger().warning("The database is empty; nothing was backed up")
+    return url
+
+
+@flow(name="Restore Database", log_prints=True)
+def cde_restore_database_run(
+    confirm: str = "",
+    source: str = "latest",
+    flush_redis: bool = True,
+):
+    """DESTRUCTIVE: replace the database's contents with a backup.
+
+    source: "latest" (the newest complete backup under CDE_BACKUP_URL) or a backup's URL
+    (<CDE_BACKUP_URL>/<timestamp>). The schema comes from the backup, so restore one taken
+    by the version now deployed. The current data is backed up first, and the restore is
+    one transaction: a failure leaves the database as it was. `confirm` must be DB_NAME.
+    """
+    logger = _run_logger()
+    expected = check_confirmation(confirm, db_name=core_db.db_name(), host=core_db.db_host())
+
+    source = (source or "").strip() or "latest"
+    if source == "latest":
+        base = backup.backup_url()
+        if not base:
+            raise ValueError("source=latest needs CDE_BACKUP_URL; nothing was touched")
+        source = backup.latest_backup(base)
+        if not source:
+            raise ValueError(f"No complete backup under {base}; nothing was touched")
+
+    with backup.fetched(source) as (folder, manifest):
+        logger.warning(
+            "Restoring '%s' on %s from %s (taken %s by %s)", expected, core_db.db_host(),
+            source, manifest.get("created_at"), manifest.get("git_sha") or "an unknown version",
+        )
+        try:
+            backed_up = _backup_current_data()
+        except Exception as e:
+            raise RuntimeError(f"Could not back up the database; nothing was touched: {e}") from e
+        engine = core_db.create_db_engine()
+        try:
+            with backup.loader_lock(engine):
+                backup.restore(folder, manifest)
+        finally:
+            engine.dispose()
+    logger.info("Restored %s", source)
+
+    if flush_redis:
+        try:
+            clearRedisCache()
+        except Exception as e:
+            logger.warning("Could not flush the redis cache (%s); tiles may serve stale data", e)
+    return {"restored": source, "backup": backed_up}
 
 
 def main():

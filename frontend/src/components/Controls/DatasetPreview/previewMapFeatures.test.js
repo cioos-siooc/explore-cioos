@@ -102,7 +102,7 @@ describe("previewMapLayerFor — Trajectory", () => {
     expect(ramp[3]).toBe(4);
     expect(ramp[ramp.length - 2]).toBe(6);
     expect(fallback).toBe(NO_VALUE_FILL);
-    expect(layer.legend.label).toBe("Temperature ( degC )");
+    expect(layer.legend.label).toBe("Temperature (degC)");
     expect(layer.depth).toBeNull();
   });
 

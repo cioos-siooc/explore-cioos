@@ -38,13 +38,42 @@ describe("SelectionProvider", () => {
     installMockFetch();
   });
 
-  it("fetches /pointQuery once the catalog is loaded, translating titles", async () => {
+  it("translates titles returned by /pointQuery", async () => {
     await renderLoaded();
     expect(latest.pointsData).toHaveLength(pointQueryFixture.length);
     const row = latest.pointsData.find(
       (p) => p.dataset_id === pointQueryFixture[0].dataset_id,
     );
     expect(row.title).toBe(pointQueryFixture[0].title_translated.en);
+  });
+
+  it.each(["/", "/?lat=63&lon=-95&zoom=3&lang=en"])(
+    "returns results while the catalog is still pending for %s",
+    async (url) => {
+      const catalog = Promise.withResolvers();
+      const realFetch = globalThis.fetch;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input, init) => {
+          if (input.endsWith("/datasets")) await catalog.promise;
+          return realFetch(input, init);
+        }),
+      );
+      await renderLoaded({ url });
+      expect(latestFilters.catalogLoaded).toBe(false);
+      expect(latest.pointsData).toHaveLength(pointQueryFixture.length);
+      catalog.resolve();
+      await waitFor(() => expect(latestFilters.catalogLoaded).toBe(true));
+    },
+  );
+
+  it("skips the unfiltered request when a link selects an ocean variable", async () => {
+    await renderLoaded({ url: "/?eovs=oxygen" });
+    const calls = globalThis.fetch.mock.calls.filter(([url]) =>
+      new URL(url).pathname.endsWith("/pointQuery"),
+    );
+    expect(calls).toHaveLength(1);
+    expect(new URL(calls[0][0]).searchParams.get("eovs")).toBe("oxygen");
   });
 
   it("fetches /pointQuery once on a cold load, though the debounced filters renew the query", async () => {
@@ -373,6 +402,17 @@ describe("SelectionProvider", () => {
       .map(([input]) => (typeof input === "string" ? input : input.url))
       .filter((url) => url.includes("/preview?"));
 
+  it("an empty ?preview= opens the dataset's unnamed series", async () => {
+    const fixtureRow = pointQueryFixture[0];
+    await renderLoaded({ url: `/?dataset=${fixtureRow.dataset_id}&preview=` });
+    await waitFor(() => {
+      expect(latest.showPreviewModal).toBe(true);
+      expect(latest.recordLoading).toBe(false);
+    });
+    expect(latest.inspectRecordID).toBe("");
+    expect(previewUrls().at(-1)).toMatch(/&profile=(&|$)/);
+  });
+
   it("a chosen profile rides the preview fetch as `at`", async () => {
     // A plot param that changes what is FETCHED rather than how it is drawn,
     // which is why the provider reads it at all.
@@ -393,31 +433,34 @@ describe("SelectionProvider", () => {
     expect(previewUrls().at(-1)).not.toContain("at=");
   });
 
-  it("the colour plot asks for every profile in the window, not the chosen one", async () => {
-    const fixtureRow = pointQueryFixture[0]; // a TimeSeriesProfile
+  it("a row limit and a window end ride the preview fetch", async () => {
+    const fixtureRow = pointQueryFixture[0];
     await renderLoaded({
-      url: `/?dataset=${fixtureRow.dataset_id}&preview=STATION_001&pstep=cast-1&playout=color`,
+      url: `/?dataset=${fixtureRow.dataset_id}&preview=STATION_001&prows=20000&pbefore=2024-03-01T00:00:00.000Z`,
     });
     await waitFor(() => expect(latest.recordLoading).toBe(false));
-    expect(previewUrls().at(-1)).toContain("allProfiles=true");
-    expect(previewUrls().at(-1)).not.toContain("at=");
+    expect(previewUrls().at(-1)).toContain("limit=20000");
+    expect(previewUrls().at(-1)).toContain(
+      "before=2024-03-01T00%3A00%3A00.000Z",
+    );
   });
 
-  it("a colour plot link on a record of one profile fetches as panels", async () => {
-    const fixtureRow = pointQueryFixture[1]; // a TimeSeries
+  it("an unknown row limit or a chosen profile is not sent as one", async () => {
+    const fixtureRow = pointQueryFixture[0];
     await renderLoaded({
-      url: `/?dataset=${fixtureRow.dataset_id}&preview=STATION_001&playout=color`,
+      url: `/?dataset=${fixtureRow.dataset_id}&preview=STATION_001&prows=999&pstep=cast-1&pbefore=2024-03-01T00:00:00.000Z`,
     });
     await waitFor(() => expect(latest.recordLoading).toBe(false));
-    expect(previewUrls().at(-1)).not.toContain("allProfiles");
+    expect(previewUrls().at(-1)).not.toContain("limit=");
+    expect(previewUrls().at(-1)).not.toContain("before=");
   });
 
-  it("opening another record drops the profile chosen for the previous one", async () => {
+  it("opening another record drops the profile and window end chosen for the previous one", async () => {
     // A cast id belongs to the station it came from; carried across, it names a
     // profile the new station never took and /preview answers NO_DATA.
     const fixtureRow = pointQueryFixture[0];
     await renderLoaded({
-      url: `/?dataset=${fixtureRow.dataset_id}&preview=STATION_001&pstep=cast-1`,
+      url: `/?dataset=${fixtureRow.dataset_id}&preview=STATION_001&pstep=cast-1&pbefore=2024-03-01T00:00:00.000Z`,
     });
     await waitFor(() => expect(latest.recordLoading).toBe(false));
 
@@ -428,6 +471,9 @@ describe("SelectionProvider", () => {
       ),
     );
     expect(new URLSearchParams(window.location.search).get("pstep")).toBeNull();
+    expect(
+      new URLSearchParams(window.location.search).get("pbefore"),
+    ).toBeNull();
     await waitFor(() =>
       expect(previewUrls().at(-1)).toContain("profile=STATION_002"),
     );
