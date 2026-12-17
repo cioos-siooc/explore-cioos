@@ -177,6 +177,68 @@ test("a column that is all gaps carries none either", () => {
   assert.equal(colorDimensionFor(undefined, [{ depth: 1 }]), null);
 });
 
+// --- the colour range ---------------------------------------------------------
+
+const rows = (name, ...values) => values.map((value) => ({ [name]: value }));
+
+test("the colour range is the publisher's colorBar bounds, until fit to the data", () => {
+  const temperature = variable("TEMP", { cmin: 0, cmax: 32 });
+  const data = rows("TEMP", 4, 9);
+  assert.deepEqual(colorDimensionFor(temperature, data).range, [0, 32]);
+  assert.deepEqual(
+    colorDimensionFor(temperature, data, { fit: true }).range,
+    [4, 9],
+  );
+});
+
+test("without both bounds the range is the data's own", () => {
+  const data = rows("TEMP", 4, 9);
+  assert.deepEqual(colorDimensionFor(variable("TEMP"), data).range, [4, 9]);
+  assert.deepEqual(
+    colorDimensionFor(variable("TEMP", { cmin: 0 }), data).range,
+    [4, 9],
+  );
+  assert.deepEqual(
+    colorDimensionFor(variable("TEMP", { cmin: 5, cmax: 5 }), data).range,
+    [4, 9],
+  );
+});
+
+test("a constant column still gets the publisher's range to sit in", () => {
+  const temperature = variable("TEMP", { cmin: 0, cmax: 32 });
+  assert.deepEqual(
+    colorDimensionFor(temperature, rows("TEMP", 4, 4), { fit: true }).range,
+    [0, 32],
+  );
+});
+
+test("a diverging ramp centres a fitted range on zero", () => {
+  const velocity = variable("u", { palette: "KT_balance" });
+  assert.deepEqual(
+    colorDimensionFor(velocity, rows("u", -0.1, 0.4)).range,
+    [-0.4, 0.4],
+  );
+  assert.deepEqual(
+    colorDimensionFor(variable("u"), rows("u", -0.1, 0.4), {
+      scale: "KT_curl",
+    }).range,
+    [-0.4, 0.4],
+  );
+});
+
+test("symmetric bounds centre a fitted range only when the data crosses zero", () => {
+  const velocity = variable("u", { cmin: -0.5, cmax: 0.5 });
+  assert.deepEqual(
+    colorDimensionFor(velocity, rows("u", -0.1, 0.4), { fit: true }).range,
+    [-0.4, 0.4],
+  );
+  const depth = variable("depth", { cmin: -8000, cmax: 8000 });
+  assert.deepEqual(
+    colorDimensionFor(depth, rows("depth", 2, 150), { fit: true }).range,
+    [2, 150],
+  );
+});
+
 test("a Log colourBarScale is still drawn linearly", () => {
   // Recorded rather than implemented: see the comment in previewColorScales.js.
   const table = {

@@ -582,6 +582,7 @@
   "datasetPreviewErddapGraphHelp": "ERDDAP draws the same rows on its Make A Graph page, where the figure can be adjusted and downloaded.",
   "datasetPreviewErddapGraphHelpPanels": "ERDDAP draws one pair of axes per graph, so each panel opens on its own Make A Graph page, where it can be adjusted and downloaded.",
   "datasetPreviewErddapGraphThisPlot": "This plot",
+  "datasetPreviewPlotFitColorRange": "Fit color range to data",
   "datasetPreviewPlotReverseAxis": "Reverse axis direction",
   "datasetPreviewPlotDownloadPng": "Download plot as a PNG",
   "datasetPreviewPlotInteractionHelpTitle": "How to use the plot",

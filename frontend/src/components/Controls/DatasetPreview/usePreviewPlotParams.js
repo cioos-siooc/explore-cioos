@@ -448,6 +448,11 @@ export default function usePreviewPlotParams(inspectDataset, table, data) {
     (shared) => setParams({ pzshare: shared ? "1" : null }),
     [setParams],
   );
+  const fitColorToData = searchParams.get("pzfit") === "1";
+  const setFitColorToData = useCallback(
+    (fit) => setParams({ pzfit: fit ? "1" : null }),
+    [setParams],
+  );
   const scalesInUse = useMemo(() => {
     if (!sharedColorScale || colorColumns.length < 2) return variableScales;
     const [first] = colorColumns;
@@ -625,6 +630,8 @@ export default function usePreviewPlotParams(inspectDataset, table, data) {
       colorColumns,
       sharedColorScale,
       setSharedColorScale,
+      fitColorToData,
+      setFitColorToData,
       scalesInUse,
       yAxisColumns,
       reversedYAxes,
@@ -675,6 +682,8 @@ export default function usePreviewPlotParams(inspectDataset, table, data) {
       colorColumns,
       sharedColorScale,
       setSharedColorScale,
+      fitColorToData,
+      setFitColorToData,
       scalesInUse,
       yAxisColumns,
       reversedYAxes,

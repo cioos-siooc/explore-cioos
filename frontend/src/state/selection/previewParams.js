@@ -75,6 +75,9 @@ export function parsePeriod(value) {
 //                                  Viridis — and never a rainbow)
 //   pzshare  1: every colour variable in the first one's scale
 //                                  (default: each in its own)
+//   pzfit    1: colour range fitted to the data
+//                                  (default: the variable's colorBarMinimum/
+//                                  Maximum when it declares both)
 //   pstack   1: the panel variables on ONE plot, each on its own axis in its
 //            line's colour     (default: one panel per variable; drops `pz`
 //                                  and every shared axis but the first while
@@ -102,6 +105,7 @@ export const PLOT_PARAMS = [
   "pzscale",
   "pzscales",
   "pzshare",
+  "pzfit",
   "pstack",
   "pyflip",
   STEP_PARAM,

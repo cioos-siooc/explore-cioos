@@ -12,7 +12,7 @@ describe("paletteFor", () => {
   });
 
   it("returns undefined for an unmapped or missing name", () => {
-    expect(paletteFor("Ocean")).toBeUndefined();
+    expect(paletteFor("Topography")).toBeUndefined();
     expect(paletteFor("")).toBeUndefined();
     expect(paletteFor(undefined)).toBeUndefined();
   });
