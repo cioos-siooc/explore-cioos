@@ -3,6 +3,7 @@ import { useState, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Check2,
+  GeoAlt,
   Gear,
   GraphUp,
   Link45deg,
@@ -20,6 +21,7 @@ import useMediaQuery, {
 import ErddapGraphLinks from "./ErddapGraphLinks.jsx";
 import PreviewBody from "./PreviewBody.jsx";
 import PreviewPlotProvider from "./PreviewPlotProvider.jsx";
+import PreviewMapPanel from "./PreviewMapPanel.jsx";
 import PreviewWindowPager from "./PreviewWindowPager.jsx";
 import usePreviewPlotParams from "./usePreviewPlotParams.js";
 import usePreviewProfiles from "./usePreviewProfiles.js";
@@ -78,8 +80,15 @@ export default function DatasetPreview({
     datasetPreview?.table,
     rows,
   );
-  const { selectedVis, setSelectedVis, linkKey, step, before, rowLimit } =
-    plotParams;
+  const {
+    selectedVis,
+    setSelectedVis,
+    mapAvailable,
+    linkKey,
+    step,
+    before,
+    rowLimit,
+  } = plotParams;
 
   const drawsOneProfile = Boolean(step);
   // Said beside the title, so the table and the plot both say it.
@@ -237,172 +246,190 @@ export default function DatasetPreview({
     setRecordLoading(false);
   };
   const dataIsReady = !recordLoading && datasetPreview?.table?.rows;
+  // A refusal is explained in the modal, which the map panel has no room for.
+  const showMap =
+    selectedVis === "map" && (recordLoading || dataIsReady) && showModal;
+
+  const viewToggle = (
+    <SegmentedToggle
+      className="previewViewToggle"
+      options={[
+        {
+          value: "plot",
+          icon: GraphUp,
+          label: t("datasetPreviewPlotText"),
+        },
+        ...(mapAvailable
+          ? [{ value: "map", icon: GeoAlt, label: t("datasetPreviewMapText") }]
+          : []),
+        {
+          value: "table",
+          icon: TableIcon,
+          label: t("datasetPreviewTableText"),
+        },
+      ]}
+      value={selectedVis}
+      onChange={setSelectedVis}
+    />
+  );
+
+  if (!inspectDataset || inspectRecordID === undefined) {
+    return <Modal className="dataPreviewModal" show={false} size="xl" />;
+  }
+
   // A desktop plot names the record itself (its title, or the heading above a
   // profile), so the header keeps it only for a screen reader there. A phone
   // hides that heading for room, and a table has none.
   const recordNamedBelow = dataIsReady && selectedVis === "plot" && !mobile;
 
   return (
-    <Modal
-      className="dataPreviewModal"
-      show={showModal}
-      size="xl"
-      onHide={onModalClose}
-      centered
-      aria-labelledby={TITLE_ID}
-    >
-      {inspectDataset && inspectRecordID !== undefined && (
-        <PreviewPlotProvider value={plotValue}>
-          <Modal.Header closeButton className="tableAndPlotGridContainer">
-            {dataIsReady && !mobile && (
-              <SegmentedToggle
-                className="previewViewToggle"
-                options={[
-                  {
-                    value: "plot",
-                    icon: GraphUp,
-                    label: t("datasetPreviewPlotText"),
-                  },
-                  {
-                    value: "table",
-                    icon: TableIcon,
-                    label: t("datasetPreviewTableText"),
-                  },
-                ]}
-                value={selectedVis}
-                onChange={setSelectedVis}
-              />
-            )}
+    <PreviewPlotProvider value={plotValue}>
+      {showMap && (
+        <PreviewMapPanel
+          viewToggle={dataIsReady && viewToggle}
+          loading={recordLoading}
+          onClose={onModalClose}
+        />
+      )}
+      <Modal
+        className="dataPreviewModal"
+        show={showModal && !showMap}
+        size="xl"
+        onHide={onModalClose}
+        centered
+        aria-labelledby={TITLE_ID}
+      >
+        <Modal.Header closeButton className="tableAndPlotGridContainer">
+          {dataIsReady && !mobile && viewToggle}
 
-            <h2 className="datasetTitle" id={TITLE_ID}>
-              <span
-                className="datasetPreviewDatasetTitle"
-                title={inspectDataset.title}
+          <h2 className="datasetTitle" id={TITLE_ID}>
+            <span
+              className="datasetPreviewDatasetTitle"
+              title={inspectDataset.title}
+            >
+              {inspectDataset.title}
+              {inspectRecordID &&
+                (recordNamedBelow ? <span className="sr-only">:</span> : ":")}
+            </span>{" "}
+            {inspectRecordID && (
+              <i
+                className={
+                  recordNamedBelow
+                    ? "datasetPreviewRecord sr-only"
+                    : "datasetPreviewRecord"
+                }
               >
-                {inspectDataset.title}
-                {inspectRecordID &&
-                  (recordNamedBelow ? <span className="sr-only">:</span> : ":")}
-              </span>{" "}
-              {inspectRecordID && (
-                <i
-                  className={
-                    recordNamedBelow
-                      ? "datasetPreviewRecord sr-only"
-                      : "datasetPreviewRecord"
-                  }
-                >
-                  {inspectRecordID}
-                </i>
-              )}
-              {inspectRecordPeriod && (
-                <span className="datasetPreviewPeriod">
-                  {t("datasetPreviewPeriodText", inspectRecordPeriod)}
-                </span>
-              )}
-              {dataIsReady && sample && (
-                <span
-                  className="datasetPreviewSample"
-                  title={t("datasetPreviewSampleHelp", {
-                    rows: formatCount(sample.rowCount),
-                  })}
-                >
-                  {t(
-                    sample.profileCount === null
-                      ? "datasetPreviewSampleRows"
-                      : "datasetPreviewSampleProfiles",
-                    {
-                      rows: formatCount(sample.rowCount),
-                      totalRows: formatCount(sample.totalRowCount),
-                      profiles: formatCount(sample.profileCount ?? 0),
-                      totalProfiles: formatCount(sample.totalProfileCount ?? 0),
-                    },
-                  )}
-                </span>
-              )}
-            </h2>
-
-            {dataIsReady && !mobile && selectedVis === "plot" && (
-              <ErddapGraphLinks />
+                {inspectRecordID}
+              </i>
             )}
-            {dataIsReady && !mobile && (
-              // The URL mirrors the whole app state, so it is the share link.
-              // A phone shares the page from its browser's own menu.
+            {inspectRecordPeriod && (
+              <span className="datasetPreviewPeriod">
+                {t("datasetPreviewPeriodText", inspectRecordPeriod)}
+              </span>
+            )}
+            {dataIsReady && sample && (
+              <span
+                className="datasetPreviewSample"
+                title={t("datasetPreviewSampleHelp", {
+                  rows: formatCount(sample.rowCount),
+                })}
+              >
+                {t(
+                  sample.profileCount === null
+                    ? "datasetPreviewSampleRows"
+                    : "datasetPreviewSampleProfiles",
+                  {
+                    rows: formatCount(sample.rowCount),
+                    totalRows: formatCount(sample.totalRowCount),
+                    profiles: formatCount(sample.profileCount ?? 0),
+                    totalProfiles: formatCount(sample.totalProfileCount ?? 0),
+                  },
+                )}
+              </span>
+            )}
+          </h2>
+
+          {dataIsReady && !mobile && selectedVis === "plot" && (
+            <ErddapGraphLinks />
+          )}
+          {dataIsReady && !mobile && (
+            // The URL mirrors the whole app state, so it is the share link.
+            // A phone shares the page from its browser's own menu.
+            <button
+              type="button"
+              className="copyLinkButton"
+              aria-label={copyLinkText}
+              title={copyLinkText}
+              onClick={() => {
+                navigator.clipboard.writeText(window.location.href);
+                setCopiedLinkKey(linkKey);
+              }}
+            >
+              {linkCopied ? (
+                <Check2 size={18} aria-hidden="true" />
+              ) : (
+                <Link45deg size={18} aria-hidden="true" />
+              )}
+            </button>
+          )}
+        </Modal.Header>
+        <Modal.Body>
+          <div className="tableAndPlotGridItem tableAndPlot" ref={scrollRef}>
+            <PreviewBody
+              recordLoading={recordLoading}
+              datasetPreview={datasetPreview}
+              rows={rows}
+              previewError={previewError}
+              previewQuery={previewQuery}
+              retryPreview={retryPreview}
+            />
+          </div>
+        </Modal.Body>
+        {dataIsReady && mobile && (
+          // In thumb reach and out of the title's way: the record's paging
+          // on the left, how it is shown on the right.
+          <div className="previewBottomBar">
+            <PreviewWindowPager />
+            <div className="previewBottomBarViews">
               <button
                 type="button"
-                className="copyLinkButton"
-                aria-label={copyLinkText}
-                title={copyLinkText}
-                onClick={() => {
-                  navigator.clipboard.writeText(window.location.href);
-                  setCopiedLinkKey(linkKey);
-                }}
+                className="previewBarButton"
+                onClick={() =>
+                  setSelectedVis(selectedVis === "plot" ? "table" : "plot")
+                }
               >
-                {linkCopied ? (
-                  <Check2 size={18} aria-hidden="true" />
+                {selectedVis === "plot" ? (
+                  <TableIcon size={18} aria-hidden="true" />
                 ) : (
-                  <Link45deg size={18} aria-hidden="true" />
+                  <GraphUp size={18} aria-hidden="true" />
                 )}
+                <span className="previewBarLabel">
+                  {t(
+                    selectedVis === "plot"
+                      ? "datasetPreviewTableText"
+                      : "datasetPreviewPlotText",
+                  )}
+                </span>
               </button>
-            )}
-          </Modal.Header>
-          <Modal.Body>
-            <div className="tableAndPlotGridItem tableAndPlot" ref={scrollRef}>
-              <PreviewBody
-                recordLoading={recordLoading}
-                datasetPreview={datasetPreview}
-                rows={rows}
-                previewError={previewError}
-                previewQuery={previewQuery}
-                retryPreview={retryPreview}
-              />
-            </div>
-          </Modal.Body>
-          {dataIsReady && mobile && (
-            // In thumb reach and out of the title's way: the record's paging
-            // on the left, how it is shown on the right.
-            <div className="previewBottomBar">
-              <PreviewWindowPager />
-              <div className="previewBottomBarViews">
+              {settingsInDialog && selectedVis === "plot" && (
                 <button
                   type="button"
                   className="previewBarButton"
-                  onClick={() =>
-                    setSelectedVis(selectedVis === "plot" ? "table" : "plot")
-                  }
+                  aria-haspopup="dialog"
+                  aria-expanded={settingsOpen}
+                  aria-label={t("datasetPreviewPlotSettings")}
+                  onClick={() => setSettingsOpen(true)}
                 >
-                  {selectedVis === "plot" ? (
-                    <TableIcon size={18} aria-hidden="true" />
-                  ) : (
-                    <GraphUp size={18} aria-hidden="true" />
-                  )}
-                  <span className="previewBarLabel">
-                    {t(
-                      selectedVis === "plot"
-                        ? "datasetPreviewTableText"
-                        : "datasetPreviewPlotText",
-                    )}
+                  <Gear size={18} aria-hidden="true" />
+                  <span className="previewBarLabel" aria-hidden="true">
+                    {t("datasetPreviewPlotSettingsShort")}
                   </span>
                 </button>
-                {settingsInDialog && selectedVis === "plot" && (
-                  <button
-                    type="button"
-                    className="previewBarButton"
-                    aria-haspopup="dialog"
-                    aria-expanded={settingsOpen}
-                    aria-label={t("datasetPreviewPlotSettings")}
-                    onClick={() => setSettingsOpen(true)}
-                  >
-                    <Gear size={18} aria-hidden="true" />
-                    <span className="previewBarLabel" aria-hidden="true">
-                      {t("datasetPreviewPlotSettingsShort")}
-                    </span>
-                  </button>
-                )}
-              </div>
+              )}
             </div>
-          )}
-        </PreviewPlotProvider>
-      )}
-    </Modal>
+          </div>
+        )}
+      </Modal>
+    </PreviewPlotProvider>
   );
 }

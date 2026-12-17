@@ -136,6 +136,9 @@ export default function SelectionProvider({ children }) {
   // {datasetPk, recordId, frameView} | undefined.
   const [mappedRecord, setMappedRecord] = useState();
 
+  // What the preview's map view draws (previewMapLayerFor), while it is shown.
+  const [previewMapLayer, setPreviewMapLayer] = useState();
+
   // A share link's ?record= / ?track= / ?onMap= waits here until its dataset
   // resolves out of pointsData. Consumed once, by the effect below.
   const [pendingHighlight, setPendingHighlight] = useState(() => {
@@ -717,7 +720,11 @@ export default function SelectionProvider({ children }) {
   // usePreviewPlotParams: it changes what is fetched, not how the rows are
   // drawn, so it rides this fetch instead of a second one — one request, one
   // previewError, one recordLoading.
-  const inspectRecordStep = searchParams.get(STEP_PARAM) || undefined;
+  // The map view colours one marker per profile, so it needs them all.
+  const inspectRecordStep =
+    searchParams.get("vis") === "map"
+      ? undefined
+      : searchParams.get(STEP_PARAM) || undefined;
   const inspectRowLimit = parseRowLimit(searchParams.get(ROWS_PARAM));
   // A step or a period already says which rows; /preview would ignore it.
   const inspectBefore =
@@ -826,6 +833,8 @@ export default function SelectionProvider({ children }) {
     setHighlightedRecord,
     mappedRecord,
     setMappedRecord,
+    previewMapLayer,
+    setPreviewMapLayer,
     pointsData,
     inspectDataset,
     inspectDatasetExcluded,

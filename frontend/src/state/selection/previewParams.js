@@ -48,8 +48,9 @@ export function parsePeriod(value) {
 
 // Each is written ONLY when it differs from the dataset type's default.
 //
-//   vis      table | plot          (default: plot for every plottable
-//                                  cdm_data_type, table for Grid/unknown)
+//   vis      table | plot | map    (default: map for Trajectory, plot for
+//                                  every other plottable cdm_data_type,
+//                                  table for Grid/unknown)
 //   pvars    the panel variables, comma-separated, one panel each
 //                                  (default: the dataset's first EOV column)
 //   paxis    the axis every panel shares, comma-separated; several make a
@@ -91,6 +92,10 @@ export function parsePeriod(value) {
 //                                  (default: DEFAULT_ROW_LIMIT)
 //   pbefore  the instant the fetched window ends at, exclusive
 //                                  (default: none, the record's newest row)
+//   pmapz    the column colouring the map view's markers
+//                                  (default: the first panel variable)
+//   pdepth   the depth a TrajectoryProfile's map markers are coloured at
+//                                  (default: the shallowest sampled)
 export const PLOT_PARAMS = [
   "vis",
   "pvars",
@@ -107,6 +112,8 @@ export const PLOT_PARAMS = [
   STEP_PARAM,
   ROWS_PARAM,
   BEFORE_PARAM,
+  "pmapz",
+  "pdepth",
 ];
 
 // Never read back; kept only so old links don't leave orphans in the address
