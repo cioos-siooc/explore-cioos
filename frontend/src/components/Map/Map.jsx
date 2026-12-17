@@ -445,6 +445,17 @@ export default function CreateMap({
     setPolygon();
   }
 
+  // A place's outline or a pasted area rests as an outline: its many vertices
+  // show as handles only once the shape is clicked to edit.
+  function showShape(ring) {
+    endDrawing();
+    drawPolygon.current.add({
+      type: "Feature",
+      geometry: { type: "Polygon", coordinates: [ring] },
+    });
+    setPolygon(ring);
+  }
+
   function endDrawing() {
     if (!map.current) return;
     map.current.getCanvas().style.cursor = "unset";
@@ -884,14 +895,7 @@ export default function CreateMap({
       return;
     }
     if (drawRequest.mode === "shape") {
-      endDrawing();
-      // A place's outline or a pasted area rests as an outline: its many
-      // vertices show as handles only once the shape is clicked to edit.
-      drawPolygon.current.add({
-        type: "Feature",
-        geometry: { type: "Polygon", coordinates: [drawRequest.ring] },
-      });
-      setPolygon(drawRequest.ring);
+      showShape(drawRequest.ring);
       return;
     }
     map.current.getCanvas().style.cursor = "crosshair";
@@ -1281,6 +1285,30 @@ export default function CreateMap({
       latest,
       i18n,
       creatingPolygon,
+    });
+
+    // Shift-drag also box-zooms (MapLibre's default); the box is selected too.
+    let shiftBoxStart = null;
+    map.current.on("mousedown", (e) => {
+      if (e.originalEvent.shiftKey) shiftBoxStart = e.lngLat;
+    });
+    map.current.on("mouseup", (e) => {
+      if (!shiftBoxStart) return;
+      const [west, east] = [shiftBoxStart.lng, e.lngLat.lng].sort(
+        (a, b) => a - b,
+      );
+      const [south, north] = [shiftBoxStart.lat, e.lngLat.lat].sort(
+        (a, b) => a - b,
+      );
+      shiftBoxStart = null;
+      setLoading(true);
+      showShape([
+        [west, south],
+        [east, south],
+        [east, north],
+        [west, north],
+        [west, south],
+      ]);
     });
 
     map.current.on("draw.create", () => {
