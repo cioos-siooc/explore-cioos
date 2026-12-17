@@ -64,7 +64,10 @@ import { onSettledMove, panRange, viewportRanges } from "./viewport.js";
 import { toRampStops } from "./hexRamp.js";
 import { focusedPointFeatures } from "./focusedPoints.js";
 import { selectedTrackFeatures } from "./selectedTrack.js";
-import { selectionLayerFilter } from "./selectionFilter.js";
+import {
+  selectionHighlightFilter,
+  selectionLayerFilter,
+} from "./selectionFilter.js";
 import { createTileRetry } from "./tileRetry.js";
 import { drawControlOptions } from "./drawControl.js";
 import { installClick } from "./mapClick.js";
@@ -75,7 +78,6 @@ import {
   HEX_LAYER_IDS,
   HEX_MAX_ZOOM,
   HEX_SOURCE_IDS,
-  NOTHING_SELECTED,
   POINT_LAYER_IDS,
   SELECTION_FILTERED_LAYERS,
   addDataLayers,
@@ -1136,21 +1138,17 @@ export default function CreateMap({
     };
   }, [mappedRecord]);
 
-  // 'points-highlighted' rings what the drawn shape selects, so without one
-  // it shows nothing.
   function applySelectionFilter() {
     const ring = latest.current.polygon;
-    Object.entries({
-      ...SELECTION_FILTERED_LAYERS,
-      "points-highlighted": undefined,
-    }).forEach(([layerId, filter]) => {
-      if (!map.current?.getLayer(layerId)) return;
+    if (map.current?.getLayer("points-highlighted")) {
       map.current.setFilter(
-        layerId,
-        layerId === "points-highlighted" && !ring
-          ? NOTHING_SELECTED
-          : selectionLayerFilter(filter, ring),
+        "points-highlighted",
+        selectionHighlightFilter(ring),
       );
+    }
+    Object.entries(SELECTION_FILTERED_LAYERS).forEach(([layerId, filter]) => {
+      if (!map.current?.getLayer(layerId)) return;
+      map.current.setFilter(layerId, selectionLayerFilter(filter, ring));
     });
   }
 

@@ -17,6 +17,7 @@ import { withAlpha } from "../../utilities";
 import { POLAR_CAPS_LAYER_ID } from "./basemapStyle.js";
 import { radiusExpression } from "./pointRadius.js";
 import { rampExpression } from "./hexRamp.js";
+import { selectionHighlightFilter } from "./selectionFilter.js";
 
 // Shared with the Legend: the hex band and the marker tier must not drift.
 export const HEX_MAX_ZOOM = MARKER_MIN_ZOOM;
@@ -85,7 +86,6 @@ export const SELECTION_FILTERED_LAYERS = {
   "track-heads-fixed": ["!", TRACK_HEAD_HAS_COURSE],
 };
 
-export const NOTHING_SELECTED = ["in", "pk", ""];
 export const NO_HEX_HOVERED = ["==", ["get", "pk"], -1];
 // The hex under the cursor, outlined so the chip's figure has a visible owner:
 // at hex zoom a cell can be a few pixels across. One layer per source, each
@@ -473,7 +473,7 @@ function layerSpecs({ tracksVisible }) {
           // A ring around a greyed circle would still read as picked out.
           "circle-stroke-width": ["case", IS_DIMMED, 0, 0.75],
         },
-        filter: NOTHING_SELECTED,
+        filter: selectionHighlightFilter(),
       },
       POLAR_CAPS_LAYER_ID,
     ],
