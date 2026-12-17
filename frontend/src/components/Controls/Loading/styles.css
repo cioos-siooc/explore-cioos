@@ -17,7 +17,7 @@
 .loading-brand {
   z-index: var(--cioos-z-splash, 32);
   background-color: var(--cioos-scrim-soft, rgb(238 246 244 / 55%));
-  transition: opacity 0.6s ease-out;
+  transition: opacity 0.25s ease-out;
 }
 
 /* Reduced motion collapses this via theme.css's blanket rule, which still

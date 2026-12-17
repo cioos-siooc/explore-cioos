@@ -79,7 +79,7 @@ export function useSelection() {
 export default function SelectionProvider({ children }) {
   const { i18n } = useTranslation();
   const languageRef = useRef(i18n.language);
-  const { query, catalogLoaded } = useFilters();
+  const { query, catalogLoaded, filtersPending } = useFilters();
   const {
     setActiveWmsOverlay,
     zoomToGeometry,
@@ -565,11 +565,26 @@ export default function SelectionProvider({ children }) {
     [query, polygon],
   );
 
-  // Waits for the catalog so filters are hydrated from the URL first, but not
-  // for a non-empty EOV list: OBIS datasets carry no EOVs, so an OBIS-only
-  // database would never query. catalogLoaded resolves even when fetches fail.
+  // These links need no catalog. Other links may carry filters
+  // whose selections reach the query only after the initial debounce.
+  const pointsReady =
+    initialPointsQueryComplete ||
+    (catalogLoaded && !filtersPending) ||
+    [...initialParams.keys()].every((key) =>
+      [
+        "lat",
+        "lon",
+        "zoom",
+        "lang",
+        "search",
+        "searchIn",
+        "dataset",
+        "preview",
+        "record",
+      ].includes(key),
+    );
   useEffect(() => {
-    if (catalogLoaded) {
+    if (pointsReady) {
       const combinedQueries = pointQueryString;
       // An open dataset page survives a filter change; it closes only if the
       // new results exclude it (see the pointsData effect).
@@ -613,7 +628,7 @@ export default function SelectionProvider({ children }) {
         controller.abort();
       };
     }
-  }, [pointQueryString, catalogLoaded, pointsAttempt]);
+  }, [pointQueryString, pointsReady, pointsAttempt]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect

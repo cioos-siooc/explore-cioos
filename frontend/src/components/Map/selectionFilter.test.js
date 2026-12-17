@@ -1,7 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 
-import { selectionLayerFilter } from "./selectionFilter.js";
+import {
+  selectionHighlightFilter,
+  selectionLayerFilter,
+} from "./selectionFilter.js";
 
 describe("selectionLayerFilter", () => {
   const ring = [
@@ -17,6 +20,15 @@ describe("selectionLayerFilter", () => {
     layers: [
       { id: "l", type: "circle", source: "s", "source-layer": "l", filter },
     ],
+  });
+
+  it("filters selection rings by geometry instead of the currently loaded marker IDs", () => {
+    expect(selectionHighlightFilter(ring)).toEqual(
+      selectionLayerFilter(undefined, ring),
+    );
+    const hidden = selectionHighlightFilter();
+    expect(hidden).toEqual(["in", "pk", ""]);
+    expect(validateStyleMin(styleWith(hidden))).toEqual([]);
   });
 
   it("leaves the layer's own filter alone without a shape", () => {

@@ -75,29 +75,37 @@ export const defaultQuery = {
   scientificNamesMatchAll: false,
 };
 
+const SELECTION_DELAY_MS = 250;
+
 export default function FilterProvider({ children }) {
   const { t, i18n } = useTranslation();
 
   const [eovsSelected, setEovsSelected] = useState(defaultEovsSelected);
-  const debouncedEovsSelected = useDebounce(eovsSelected, 500);
+  const debouncedEovsSelected = useDebounce(eovsSelected, SELECTION_DELAY_MS);
   const [eovsSearchTerms, setEovsSearchTerms] = useState("");
   // Not debounced, like realtimeOnly.
   const [eovsMatchAll, setEovsMatchAll] = useState(true);
 
   const [orgsSelected, setOrgsSelected] = useState(defaultOrgsSelected);
-  const debouncedOrgsSelected = useDebounce(orgsSelected, 500);
+  const debouncedOrgsSelected = useDebounce(orgsSelected, SELECTION_DELAY_MS);
   const [orgsSearchTerms, setOrgsSearchTerms] = useState("");
   const [orgsMatchAll, setOrgsMatchAll] = useState(false);
 
   const [datasetsSelected, setDatasetsSelected] = useState(
     defaultDatatsetsSelected,
   );
-  const debouncedDatasetsSelected = useDebounce(datasetsSelected, 500);
+  const debouncedDatasetsSelected = useDebounce(
+    datasetsSelected,
+    SELECTION_DELAY_MS,
+  );
 
   const [platformsSelected, setPlatformsSelected] = useState(
     defaultPlatformsSelected,
   );
-  const debouncedPlatformsSelected = useDebounce(platformsSelected, 500);
+  const debouncedPlatformsSelected = useDebounce(
+    platformsSelected,
+    SELECTION_DELAY_MS,
+  );
   const [platformsSearchTerms, setPlatformsSearchTerms] = useState("");
 
   // Four lists because they map to different API parameters, rendered as one
@@ -120,12 +128,15 @@ export default function FilterProvider({ children }) {
   );
   const debouncedErddapServersSelected = useDebounce(
     erddapServersSelected,
-    500,
+    SELECTION_DELAY_MS,
   );
   const [obisNodesSelected, setObisNodesSelected] = useState(
     defaultObisNodesSelected,
   );
-  const debouncedObisNodesSelected = useDebounce(obisNodesSelected, 500);
+  const debouncedObisNodesSelected = useDebounce(
+    obisNodesSelected,
+    SELECTION_DELAY_MS,
+  );
   // CKAN owners, not a filter: they say which servers and OBIS records make
   // up each portal.
   const [portalOwners, setPortalOwners] = useState([]);
@@ -134,7 +145,7 @@ export default function FilterProvider({ children }) {
   );
   const debouncedObisCataloguesSelected = useDebounce(
     obisCataloguesSelected,
-    500,
+    SELECTION_DELAY_MS,
   );
   const [sourcesSearchTerms, setSourcesSearchTerms] = useState("");
 
@@ -169,14 +180,14 @@ export default function FilterProvider({ children }) {
   );
   const debouncedScientificNamesSelected = useDebounce(
     scientificNamesSelected,
-    500,
+    SELECTION_DELAY_MS,
   );
   const [scientificNamesExcluded, setScientificNamesExcluded] = useState(
     defaultScientificNamesSelected,
   );
   const debouncedScientificNamesExcluded = useDebounce(
     scientificNamesExcluded,
-    500,
+    SELECTION_DELAY_MS,
   );
   const [scientificNamesMatchAll, setScientificNamesMatchAll] = useState(false);
 
