@@ -5,76 +5,89 @@ import useMapDataLoading from "./useMapDataLoading.js";
 
 function fakeMap() {
   const handlers = {};
-  const loaded = { "cde-tiles": true };
+  const loaded = { "cde-tiles": true, nonna: true };
   return {
     loaded,
     on: (type, fn) => (handlers[type] ??= new Set()).add(fn),
     off: (type, fn) => handlers[type]?.delete(fn),
     getSource: (id) => (id in loaded ? {} : undefined),
     isSourceLoaded: (id) => loaded[id],
-    fire: (type, event = {}) =>
-      handlers[type]?.forEach((fn) =>
-        fn({ dataType: "source", sourceId: "cde-tiles", ...event }),
-      ),
+    fire: (type, sourceId) =>
+      handlers[type]?.forEach((fn) => fn({ dataType: "source", sourceId })),
   };
 }
 
 function setup() {
   const map = fakeMap();
-  const setDataLoading = vi.fn();
+  const setLoadingLayers = vi.fn();
   const { result, unmount } = renderHook(() =>
-    useMapDataLoading({ current: map }, setDataLoading),
+    useMapDataLoading({ current: map }, setLoadingLayers),
   );
-  const loading = (busy) => {
-    map.loaded["cde-tiles"] = !busy;
-    map.fire(busy ? "dataloading" : "data");
+  const loading = (busy, sourceId = "cde-tiles") => {
+    map.loaded[sourceId] = !busy;
+    map.fire(busy ? "dataloading" : "data", sourceId);
+    act(() => vi.advanceTimersToNextFrame());
   };
-  return { map, setDataLoading, loading, result, unmount };
+  return { map, setLoadingLayers, loading, result, unmount };
 }
 
 describe("useMapDataLoading", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("announces a load that outlasts the delay, and clears once settled", () => {
-    const { setDataLoading, loading } = setup();
+  it("names a layer whose load outlasts the delay, and clears it once settled", () => {
+    const { setLoadingLayers, loading } = setup();
     loading(true);
-    act(() => vi.advanceTimersByTime(299));
-    expect(setDataLoading).not.toHaveBeenCalled();
-    act(() => vi.advanceTimersByTime(1));
-    expect(setDataLoading).toHaveBeenLastCalledWith(true);
+    act(() => vi.advanceTimersByTime(280));
+    expect(setLoadingLayers).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(20));
+    expect(setLoadingLayers).toHaveBeenLastCalledWith(["observations"]);
 
     loading(false);
     act(() => vi.advanceTimersByTime(250));
-    expect(setDataLoading).toHaveBeenLastCalledWith(false);
+    expect(setLoadingLayers).toHaveBeenLastCalledWith([]);
   });
 
-  it("never announces a cache hit", () => {
-    const { setDataLoading, loading } = setup();
+  it("never announces a load that settles before the delay", () => {
+    const { setLoadingLayers, loading } = setup();
     loading(true);
-    act(() => vi.advanceTimersByTime(50));
     loading(false);
     act(() => vi.advanceTimersByTime(1000));
-    expect(setDataLoading).not.toHaveBeenCalled();
+    expect(setLoadingLayers).not.toHaveBeenCalled();
   });
 
   it("counts short gaps between waves as one load", () => {
-    const { setDataLoading, loading } = setup();
+    const { setLoadingLayers, loading } = setup();
     loading(true);
-    act(() => vi.advanceTimersByTime(200));
+    act(() => vi.advanceTimersByTime(180));
     loading(false);
     act(() => vi.advanceTimersByTime(100));
     loading(true);
     act(() => vi.advanceTimersByTime(0));
-    expect(setDataLoading).toHaveBeenLastCalledWith(true);
+    expect(setLoadingLayers).toHaveBeenLastCalledWith(["observations"]);
   });
 
-  it("announces a pending WMS image and clears on unmount", () => {
-    const { setDataLoading, result, unmount } = setup();
+  it("routes a source to its owning layer", () => {
+    const { setLoadingLayers, loading } = setup();
+    loading(true, "nonna");
+    act(() => vi.advanceTimersByTime(300));
+    expect(setLoadingLayers).toHaveBeenLastCalledWith(["bathymetry"]);
+  });
+
+  it("checks a burst of tile events once per frame", () => {
+    const { map } = setup();
+    const isSourceLoaded = vi.spyOn(map, "isSourceLoaded");
+    for (let i = 0; i < 20; i += 1) map.fire("data", "cde-tiles");
+    act(() => vi.advanceTimersToNextFrame());
+    expect(isSourceLoaded).toHaveBeenCalledTimes(1);
+  });
+
+  it("names a pending WMS image and clears on unmount", () => {
+    const { setLoadingLayers, result, unmount } = setup();
     act(() => result.current(true));
     act(() => vi.advanceTimersByTime(300));
-    expect(setDataLoading).toHaveBeenLastCalledWith(true);
+    expect(setLoadingLayers).toHaveBeenLastCalledWith(["wmsOverlay"]);
     unmount();
-    expect(setDataLoading).toHaveBeenLastCalledWith(false);
+    expect(setLoadingLayers).toHaveBeenLastCalledWith([]);
   });
 });

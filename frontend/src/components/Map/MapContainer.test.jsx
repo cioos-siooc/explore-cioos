@@ -226,20 +226,23 @@ describe("MapContainer", () => {
     );
   });
 
-  it("shows the map spinner while data loads", async () => {
+  it("shows the map spinner while a data layer loads, not the basemap", async () => {
     await renderReady();
     act(() => latestMapProps.onFirstPaint());
 
-    act(() => latestMapProps.setDataLoading(true));
+    act(() => latestMapProps.setLoadingLayers(["bathymetry"]));
+    expect(screen.queryByTestId("map-loading-spinner")).toBeNull();
+
+    act(() => latestMapProps.setLoadingLayers(["bathymetry", "observations"]));
     expect(screen.getByTestId("map-loading-spinner")).toBeInTheDocument();
 
-    act(() => latestMapProps.setDataLoading(false));
+    act(() => latestMapProps.setLoadingLayers([]));
     expect(screen.queryByTestId("map-loading-spinner")).toBeNull();
   });
 
   it("hands a slow first load to the map indicator without marking the map ready", async () => {
     await renderReady();
-    act(() => latestMapProps.setDataLoading(true));
+    act(() => latestMapProps.setLoadingLayers(["basemap", "observations"]));
     await waitFor(() => expect(latestMapState.firstPaintPending).toBe(false), {
       timeout: 2500,
     });
@@ -249,7 +252,7 @@ describe("MapContainer", () => {
 
   it("leaves the first load to the splash", async () => {
     await renderReady();
-    act(() => latestMapProps.setDataLoading(true));
+    act(() => latestMapProps.setLoadingLayers(["observations"]));
     expect(latestMapState.firstPaintPending).toBe(true);
     expect(screen.queryByTestId("map-loading-spinner")).toBeNull();
   });

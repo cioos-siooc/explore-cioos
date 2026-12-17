@@ -133,7 +133,7 @@ export default function CreateMap({
   polygon,
   setPolygon,
   setLoading,
-  setDataLoading = () => {},
+  setLoadingLayers = () => {},
   // Read once, when the map is created.
   initialView,
   setMapView,
@@ -1396,9 +1396,7 @@ export default function CreateMap({
   });
   useEffect(() => createMap(), []);
 
-  // A pan into unseen ground shows stretched parent tiles that look finished,
-  // and the half-zoom basemap swap makes all the fetches land at once.
-  const setWmsPending = useMapDataLoading(map, setDataLoading);
+  const setWmsPending = useMapDataLoading(map, setLoadingLayers);
 
   function invalidateWmsImage() {
     wmsRenderToken.current += 1;

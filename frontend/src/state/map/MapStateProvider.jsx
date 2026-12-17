@@ -92,8 +92,9 @@ function MapViewProvider({ rangeLevels, coverageRangeLevels, children }) {
     return () => clearTimeout(timer);
   }, [firstPaintPending]);
 
-  // Data tiles or a WMS image on the wire, past the first paint's splash.
-  const [dataLoading, setDataLoading] = useState(false);
+  // Layer ids from useMapDataLoading's WATCHED_MAP_LAYERS currently fetching tiles, so
+  // the activity badge can name what is on the wire.
+  const [loadingLayers, setLoadingLayers] = useState([]);
 
   // Seeded from the share link (or default view) rather than empty: MapLibre
   // only pushes a view on 'idle'/'moveend', and zoom-keyed consumers like the
@@ -174,7 +175,7 @@ function MapViewProvider({ rangeLevels, coverageRangeLevels, children }) {
       setLoading,
       reportFirstPaint,
       firstPaintPending,
-      dataLoading,
+      loadingLayers,
       mapLoaded,
       mapView,
       setMapView,
@@ -183,14 +184,14 @@ function MapViewProvider({ rangeLevels, coverageRangeLevels, children }) {
       hexRangeLevel,
       setViewportHexRange,
       setViewportPointRange,
-      setDataLoading,
+      setLoadingLayers,
     }),
     [
       loading,
       setLoading,
       reportFirstPaint,
       firstPaintPending,
-      dataLoading,
+      loadingLayers,
       mapLoaded,
       mapView,
       zoom,

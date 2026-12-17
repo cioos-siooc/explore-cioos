@@ -13,6 +13,9 @@ import reportError from "../../state/reportError.js";
 import { useMapState, useMapView } from "../../state/map/MapStateProvider.jsx";
 import { useSelection } from "../../state/selection/SelectionProvider.jsx";
 
+// useMapDataLoading's WATCHED_MAP_LAYERS ids that draw data rather than basemap.
+const DATA_LAYER_IDS = ["observations", "tracks", "griddap", "wmsOverlay"];
+
 export default function MapContainer() {
   const {
     mapQueryString,
@@ -47,9 +50,9 @@ export default function MapContainer() {
   const {
     setLoading,
     reportFirstPaint,
-    setDataLoading,
+    setLoadingLayers,
     mapView,
-    dataLoading,
+    loadingLayers,
     firstPaintPending,
     setMapView,
     setViewportHexRange,
@@ -72,8 +75,11 @@ export default function MapContainer() {
     combinedQueries,
   } = useSelection();
 
-  // The splash covers the first load.
-  const showDataSpinner = !firstPaintPending && dataLoading;
+  // Basemap layers still arriving don't count; the splash covers the first
+  // load.
+  const dataLoading =
+    !firstPaintPending &&
+    loadingLayers.some((id) => DATA_LAYER_IDS.includes(id));
 
   // While a dataset is open the card hides itself, but the click still names
   // the area its record list pins trajectories by, so it is recorded.
@@ -121,7 +127,7 @@ export default function MapContainer() {
           polygon={polygon}
           setPolygon={setPolygon}
           setLoading={setLoading}
-          setDataLoading={setDataLoading}
+          setLoadingLayers={setLoadingLayers}
           mapQueryString={mapQueryString}
           initialView={mapView}
           setMapView={setMapView}
@@ -166,7 +172,7 @@ export default function MapContainer() {
       <DrawHint map={mapInstance} />
       {/* The bottom activity panel names what is loading; this is the mark
           over the map itself, where the eye is. */}
-      {showDataSpinner && (
+      {dataLoading && (
         <div
           className="mapLoadingSpinner cioosSpinnerDisc"
           data-testid="map-loading-spinner"
