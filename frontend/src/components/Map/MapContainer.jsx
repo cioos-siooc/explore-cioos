@@ -13,7 +13,7 @@ import reportError from "../../state/reportError.js";
 import { useMapState, useMapView } from "../../state/map/MapStateProvider.jsx";
 import { useSelection } from "../../state/selection/SelectionProvider.jsx";
 
-// Map.jsx's WATCHED_MAP_LAYERS ids that draw data rather than basemap.
+// useMapDataLoading's WATCHED_MAP_LAYERS ids that draw data rather than basemap.
 const DATA_LAYER_IDS = ["observations", "tracks", "griddap", "wmsOverlay"];
 
 export default function MapContainer() {

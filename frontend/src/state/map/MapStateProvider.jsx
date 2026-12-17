@@ -92,7 +92,7 @@ function MapViewProvider({ rangeLevels, coverageRangeLevels, children }) {
     return () => clearTimeout(timer);
   }, [firstPaintPending]);
 
-  // Layer ids from Map.jsx's WATCHED_MAP_LAYERS currently fetching tiles, so
+  // Layer ids from useMapDataLoading's WATCHED_MAP_LAYERS currently fetching tiles, so
   // the activity badge can name what is on the wire.
   const [loadingLayers, setLoadingLayers] = useState([]);
 
