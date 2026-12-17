@@ -51,6 +51,10 @@ export const COLOR_SCALES = [
   "YellowRed",
 ];
 
+// Ramps whose middle is a neutral: they mean "below vs above zero", so a column
+// drawn in one is centred on 0.
+const DIVERGING = new Set(["KT_balance", "KT_curl"]);
+
 // Viridis and Cividis, sampled from their own definitions at eleven stops. Used
 // for everything: the figure's markers, the picker's chip, and the legend beside
 // the plot — one table so the three cannot disagree, which is the whole reason
@@ -149,10 +153,12 @@ export function formatScalesParam(scales) {
  * own colorBarPalette, else Viridis — and never a rainbow, whichever of the
  * three asked for one.
  */
+export function scaleNameForVariable(variable, picked) {
+  return normalizeColorScale(picked) || autoScaleNameFor(variable);
+}
+
 export function colorScaleForVariable(variable, picked) {
-  return colorScaleFor(
-    normalizeColorScale(picked) || autoScaleNameFor(variable),
-  );
+  return colorScaleFor(scaleNameForVariable(variable, picked));
 }
 
 // WHY colorBarScale: "Log" IS IGNORED
@@ -226,7 +232,7 @@ export function timeTicksFor(values) {
  * and silence is the reason this answers null rather than leaving the figure to
  * find out.
  */
-export function colorDimensionFor(variable, data) {
+export function colorDimensionFor(variable, data, options = {}) {
   if (!variable) return null;
   const raw = (data || []).map((row) => row && row[variable.columnName]);
 
@@ -248,8 +254,38 @@ export function colorDimensionFor(variable, data) {
 
   const values = raw.map(numberOrGap);
   return values.some((value) => value !== null)
-    ? { values, hoverValues: values, range: extentOf(values), ticks: null }
+    ? {
+        values,
+        hoverValues: values,
+        range: numericRangeFor(variable, values, options),
+        ticks: null,
+      }
     : null;
+}
+
+// The publisher's colorBarMinimum/Maximum unless `fit` asks for the data's own
+// extent. Many of those bounds are GenerateDatasetsXml's catalogue-wide
+// defaults (depth 0-8000, temperature 0-32) that flatten one record into a
+// shade or two; `fit` is the way out. A fitted range is centred on 0 when the
+// ramp is diverging, or when the publisher's bounds were symmetric and the data
+// crosses 0 — symmetric alone also matches latitude's -90..90 and depth's
+// -8000..8000, which say nothing about a zero worth centring on.
+function numericRangeFor(variable, values, { scale = null, fit = false } = {}) {
+  const { cmin, cmax } = variable;
+  const declared =
+    Number.isFinite(cmin) && Number.isFinite(cmax) && cmax > cmin
+      ? [cmin, cmax]
+      : null;
+  if (declared && !fit) return declared;
+  const extent = extentOf(values);
+  if (!extent) return declared;
+  const [low, high] = extent;
+  const centred =
+    DIVERGING.has(scaleNameForVariable(variable, scale)) ||
+    (declared && cmin === -cmax && low < 0 && high > 0);
+  if (!centred) return extent;
+  const reach = Math.max(Math.abs(low), Math.abs(high));
+  return [-reach, reach];
 }
 
 // At most this many significant digits on a legend tick: enough to tell four

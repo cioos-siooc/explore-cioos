@@ -137,6 +137,8 @@ export default function DatasetPreviewPlot() {
     colorColumns,
     sharedColorScale,
     setSharedColorScale,
+    fitColorToData,
+    setFitColorToData,
     scalesInUse,
     yAxisColumns,
     reversedYAxes,
@@ -323,6 +325,7 @@ export default function DatasetPreviewPlot() {
             title,
             mode: plotType,
             scales: scalesInUse,
+            fitColorToData,
             position,
             size: { width, height },
             labelFont,
@@ -345,6 +348,7 @@ export default function DatasetPreviewPlot() {
       colorScale: scalesInUse[colorAxes[0]] ?? null,
       colorBySelf,
       scales: scalesInUse,
+      fitColorToData,
       sharedTicks: onPositionAxis ? trackIndex.ticks : null,
       sharedText: onPositionAxis ? trackIndex.labels : null,
       size: { width, height },
@@ -363,6 +367,7 @@ export default function DatasetPreviewPlot() {
     panelXAxes,
     panelYAxes,
     scalesInUse,
+    fitColorToData,
     plan,
     variablesByName,
     panels,
@@ -549,6 +554,13 @@ export default function DatasetPreviewPlot() {
     />
   );
   const sharingScale = sharedColorScale && colorColumns.length > 1;
+  // Without a declared range the colours already fit the data.
+  const declaresColorRange = colorColumns.some((columnName) => {
+    const variable = variablesByName.get(columnName);
+    return (
+      variable && variable.cmin !== undefined && variable.cmax !== undefined
+    );
+  });
   const colorScaleRow = colorColumns.length > 0 && (
     <ControlRow caption={t("datasetPreviewPlotColorScale")}>
       <span className="colorScaleStack">
@@ -577,6 +589,17 @@ export default function DatasetPreviewPlot() {
                 {scalePicker(columnName)}
               </span>
             ))}
+        {declaresColorRange && (
+          <label className="paneCheckbox">
+            <input
+              type="checkbox"
+              checked={fitColorToData}
+              onChange={(event) => setFitColorToData(event.target.checked)}
+              data-testid="preview-fit-color-range"
+            />
+            {t("datasetPreviewPlotFitColorRange")}
+          </label>
+        )}
       </span>
     </ControlRow>
   );

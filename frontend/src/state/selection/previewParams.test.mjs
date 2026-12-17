@@ -22,6 +22,7 @@ test("the preview owns the record param and the plot params", () => {
     "pzscale",
     "pzscales",
     "pzshare",
+    "pzfit",
     "pstack",
     "pyflip",
     "pstep",

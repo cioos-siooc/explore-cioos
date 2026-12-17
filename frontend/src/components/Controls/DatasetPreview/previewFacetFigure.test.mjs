@@ -804,14 +804,18 @@ test("the scale is the layout's, so no trace carries one of its own", () => {
   assert.ok(!layout.coloraxis.colorbar);
 });
 
-test("the range is the record's own, not the catalogue's", () => {
-  // ERDDAP's colorBarMinimum/Maximum are per standard_name across the whole
-  // catalogue (0-8000 for depth); a record spans metres of that. Honouring it
-  // would flatten every profile to two adjacent shades. Stated all the same, so
-  // the legend paints the range the markers were mapped over.
+test("the range is the publisher's colorBar bounds, or the record's own when fit", () => {
+  const depth = byColumnName(variablesFrom(VIKING, VIKING_DATASET)).get(
+    "depth",
+  );
+  assert.ok(depth.cmax > depth.cmin);
   const { layout } = colored(["TE90_01"]);
-  assert.equal(layout.coloraxis.cmin, 1);
-  assert.equal(layout.coloraxis.cmax, DATA.length);
+  assert.equal(layout.coloraxis.cmin, depth.cmin);
+  assert.equal(layout.coloraxis.cmax, depth.cmax);
+
+  const fitted = colored(["TE90_01"], { fitColorToData: true }).layout;
+  assert.equal(fitted.coloraxis.cmin, 1);
+  assert.equal(fitted.coloraxis.cmax, DATA.length);
 });
 
 test("the colour column's own palette is what the bar opens in", () => {
@@ -914,7 +918,9 @@ test("a colour column costs the panels no width at all", () => {
 });
 
 test("the legend carries the label, the stops and the ticks", () => {
-  const { colorLegend, layout } = colored(["TE90_01"]);
+  const { colorLegend, layout } = colored(["TE90_01"], {
+    fitColorToData: true,
+  });
   const depth = byColumnName(variablesFrom(VIKING, VIKING_DATASET)).get(
     "depth",
   );

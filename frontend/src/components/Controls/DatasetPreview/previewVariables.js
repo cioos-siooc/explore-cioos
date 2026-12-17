@@ -175,12 +175,7 @@ export function variablesFrom(table, dataset) {
       palette: meta && trimmed(meta.colorBarPalette),
       // Read by previewColorScales.js for the colour dimension's ramp.
       colorBarScale: meta && trimmed(meta.colorBarScale),
-      // Deliberately unread, now that the colour dimension could read them:
-      // ERDDAP's colorBar bounds are per standard_name across a whole catalogue
-      // (0-8000 for depth, 0-32 for temperature), and one record spans a sliver
-      // of that — honouring them would flatten every profile to two adjacent
-      // shades of its ramp. Kept because they describe the column, and the next
-      // reader should see the decision rather than assume an oversight.
+      // The colour dimension's default range; see numericRangeFor.
       cmin: meta ? numberOr(meta.colorBarMinimum, undefined) : undefined,
       cmax: meta ? numberOr(meta.colorBarMaximum, undefined) : undefined,
     };

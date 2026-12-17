@@ -532,6 +532,40 @@ describe("DatasetPreviewPlot", () => {
     expect(row.querySelectorAll(".colorScaleChip").length).toBeGreaterThan(0);
   });
 
+  it("colours over the declared colorBar range until fit to the data", async () => {
+    const table = {
+      ...TABLE,
+      columnMeta: [
+        null,
+        null,
+        { colorBarMinimum: 0, colorBarMaximum: 40 },
+        null,
+      ],
+    };
+    const tickEnds = () => {
+      const ticks = [...document.querySelectorAll(".colorScaleLegendTick")];
+      return [ticks[0].textContent, ticks.at(-1).textContent];
+    };
+    const user = open("/?pz=salinity&pmode=markers", DATASET, table);
+    await plotted();
+    await waitFor(() => expect(tickEnds()).toEqual(["0", "40"]));
+
+    await user.click(screen.getByRole("button", { name: "More options" }));
+    await user.click(
+      screen.getByRole("checkbox", { name: "Fit color range to data" }),
+    );
+    await waitFor(() => expect(tickEnds()).toEqual(["30", "31"]));
+  });
+
+  it("offers no fit control when no colour column declares a range", async () => {
+    const user = open("/?pz=salinity&pmode=markers");
+    await plotted();
+    await user.click(screen.getByRole("button", { name: "More options" }));
+    expect(
+      screen.queryByRole("checkbox", { name: "Fit color range to data" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("offers no panel direction control", async () => {
     open("/?pz=salinity,time&pmode=markers");
     await waitFor(() => expect(traceCount()).toBe(2));

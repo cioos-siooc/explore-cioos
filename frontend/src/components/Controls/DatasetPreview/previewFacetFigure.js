@@ -493,6 +493,7 @@ function contourTraceFor({
  * @param colorBySelf   each panel shaded by its own values instead, on a
  *                      colour axis and legend of its own
  * @param scales        { [columnName]: scale name } for colorBySelf
+ * @param fitColorToData colour range from the data, not colorBarMinimum/Maximum
  * @param sharedTicks   { tickvals, ticktext } for a shared axis whose values are
  *                      ranks rather than a quantity, or null
  * @param sharedText    one string per row naming where that row is, or null
@@ -514,6 +515,7 @@ export function buildFigure({
   colorScale = null,
   colorBySelf = false,
   scales = {},
+  fitColorToData = false,
   sharedTicks = null,
   sharedText = null,
   size = {},
@@ -540,7 +542,10 @@ export function buildFigure({
   // it carries no ramp, and Plotly would ignore it in silence.
   const shadeOf = (columnName, scale) => {
     const variable = columnName ? variablesByName.get(columnName) : undefined;
-    const dimension = colorDimensionFor(variable, data);
+    const dimension = colorDimensionFor(variable, data, {
+      scale,
+      fit: fitColorToData,
+    });
     return (
       dimension && {
         columnName,
@@ -1058,6 +1063,7 @@ export function buildGridFigure({
   title = "",
   mode = "markers",
   scales = {},
+  fitColorToData = false,
   position = null,
   size = {},
   uirevision,
@@ -1070,7 +1076,10 @@ export function buildGridFigure({
   // it carries no ramp, and its panels draw in their own colour instead.
   const dimensions = colorAxes.map((columnName) => {
     const variable = variablesByName.get(columnName);
-    const dimension = colorDimensionFor(variable, data);
+    const dimension = colorDimensionFor(variable, data, {
+      scale: scales[columnName],
+      fit: fitColorToData,
+    });
     return (
       dimension && {
         columnName,
