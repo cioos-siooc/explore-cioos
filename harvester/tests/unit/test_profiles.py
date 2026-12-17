@@ -489,8 +489,16 @@ class TestMergedDayCount:
 
     def test_eov_variables_are_counted_in_the_day_query(self, dataset):
         get_profiles(dataset)
-        request_vars = _counting_queries(dataset)[0].split("%26")[0].split(",")
+        request_vars = _counting_queries(dataset)[0].split("&")[0].split(",")
         assert {"temperature", "oxygen", "depth"} <= set(request_vars)
+
+    def test_order_by_stays_a_separate_query_part(self, dataset):
+        # ERDDAP 2.31 reads an encoded %26 as part of the variable list once
+        # windows append raw &time constraints.
+        get_profiles(dataset)
+        query = _counting_queries(dataset)[0]
+        assert "%26" not in query
+        assert query.split("&")[1].startswith("orderByCount")
 
     def test_failed_day_count_falls_back_to_get_count(self, two_station_dataset):
         two_station_dataset.dataset_tabledap_query.side_effect = (

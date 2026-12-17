@@ -267,7 +267,7 @@ class TestAwkwardCfRoleVariables:
         ], index_name="id")
         ds = FakeDataset(day_count_response([("A", "2020-03-01")], index_name="id"))
         _extract_day_sets(ds, frame, ["id", "time"], LOG)
-        request_vars = ds.queries[0].split("%26")[0]
+        request_vars = ds.queries[0].split("&")[0]
         assert request_vars.split(",").count("time") == 1
         assert request_vars.startswith("id,time,")
 
@@ -279,7 +279,7 @@ class TestAwkwardCfRoleVariables:
         ], index_name="latitude")
         ds = FakeDataset(pd.DataFrame())
         _extract_day_sets(ds, frame, ["latitude"], LOG)
-        request_vars = ds.queries[0].split("%26")[0].split(",")
+        request_vars = ds.queries[0].split("&")[0].split(",")
         assert request_vars[-1] == "longitude"
 
 

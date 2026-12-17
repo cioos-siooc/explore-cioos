@@ -203,8 +203,8 @@ def _extract_day_sets(
         if v not in group_vars + ["time"] + record_columns
     ]
     request_vars = group_vars + ["time"] + record_columns + eov_columns
-    url = ",".join(request_vars) + requests.utils.quote(
-        f'&orderByCount("{day_bucket_group(group_vars)}")'
+    url = ",".join(request_vars) + "&" + requests.utils.quote(
+        f'orderByCount("{day_bucket_group(group_vars)}")'
     )
     try:
         df_days = grouped_query(dataset, url, group_vars + ["time"], "sum")

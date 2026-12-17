@@ -162,8 +162,8 @@ class Dataset:
 
     def get_max_min(self, vars):
         """Per-profile min/max of the last of ``vars``, grouped by the rest."""
-        url = f"{','.join(vars)}" + requests.utils.quote(
-            f'&orderByMinMax("{",".join(vars)}")'
+        url = f"{','.join(vars)}" + "&" + requests.utils.quote(
+            f'orderByMinMax("{",".join(vars)}")'
         )
 
         df = grouped_query(self, url, vars[:-1], vars[-1])
@@ -188,7 +188,7 @@ class Dataset:
         return df_min_max
 
     def has_values(self, variable):
-        url = variable + requests.utils.quote(f'&orderByMinMax("{variable}")')
+        url = variable + "&" + requests.utils.quote(f'orderByMinMax("{variable}")')
         return not self.dataset_tabledap_query(url).empty
 
     def get_profile_ids(self, collapse_time_profile_ids=False):

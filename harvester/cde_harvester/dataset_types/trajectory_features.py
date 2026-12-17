@@ -79,8 +79,8 @@ def _bucket_index_to_day(series):
 def _day_counts(dataset, traj_var):
     """`latitude` is counted because `time` is the group-by column."""
     request_vars = ([traj_var] if traj_var else []) + ["time", "latitude"]
-    url = ",".join(request_vars) + requests.utils.quote(
-        f'&orderByCount("{_day_group(traj_var)}")'
+    url = ",".join(request_vars) + "&" + requests.utils.quote(
+        f'orderByCount("{_day_group(traj_var)}")'
     )
     df = grouped_query(dataset, url, request_vars[:-1], "sum")
     if df.empty:
@@ -106,8 +106,8 @@ def _constant_depth(dataset):
 def _day_depths(dataset, traj_var):
     """Two rows per group (min and max); collapsed by the caller."""
     request_vars = ([traj_var] if traj_var else []) + ["time", "depth"]
-    url = ",".join(request_vars) + requests.utils.quote(
-        f'&orderByMinMax("{_day_group(traj_var)},depth")'
+    url = ",".join(request_vars) + "&" + requests.utils.quote(
+        f'orderByMinMax("{_day_group(traj_var)},depth")'
     )
     return grouped_query(dataset, url, request_vars[:-1], "depth")
 
@@ -252,7 +252,7 @@ def _profile_fixes(dataset, traj_var, profile_var):
     ]
     keys = request_vars[:-3]
     group = ",".join(keys)
-    url = ",".join(request_vars) + requests.utils.quote(f'&orderByMin("{group},time")')
+    url = ",".join(request_vars) + "&" + requests.utils.quote(f'orderByMin("{group},time")')
     df = grouped_query(dataset, url, keys, "first")
     dataset._trajectory_profile_fixes = df
     return df
@@ -410,8 +410,8 @@ def extract_track_points(dataset, per_profile=False):
             group_prefix = f"{traj_var}," if traj_var else ""
 
             def _query_at_interval(interval_seconds):
-                url = ",".join(request_vars) + requests.utils.quote(
-                    f'&orderByMin("{group_prefix}time/{interval_seconds},time")'
+                url = ",".join(request_vars) + "&" + requests.utils.quote(
+                    f'orderByMin("{group_prefix}time/{interval_seconds},time")'
                 )
                 return grouped_query(dataset, url, [], "append")
 
