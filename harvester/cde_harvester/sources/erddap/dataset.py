@@ -5,7 +5,7 @@ import pandas as pd
 import requests
 from requests.exceptions import HTTPError
 
-from cde_harvester.core.errors import EmptyVariableError
+from cde_harvester.core.errors import EmptyVariableError, ResponseTooLargeError
 from cde_harvester.core.harvest_warnings import (
     UNKNOWN_PLATFORM_VOCABULARY,
     HarvestWarnings,
@@ -18,6 +18,7 @@ from cde_harvester.sources.erddap.platform_vocab import (
     platform_category,
     platforms_nerc_ioos,
 )
+from cde_harvester.sources.erddap.windows import feature_inventory, grouped_query
 from cde_harvester.utils import (
     eov_standard_name,
     eov_to_standard_name,
@@ -161,11 +162,11 @@ class Dataset:
 
     def get_max_min(self, vars):
         """Per-profile min/max of the last of ``vars``, grouped by the rest."""
-        url = f"{','.join(vars)}" + requests.utils.quote(
-            f'&orderByMinMax("{",".join(vars)}")'
+        url = f"{','.join(vars)}" + "&" + requests.utils.quote(
+            f'orderByMinMax("{",".join(vars)}")'
         )
 
-        df = self.dataset_tabledap_query(url)
+        df = grouped_query(self, url, vars[:-1], vars[-1])
 
         if df.empty:
             return df
@@ -187,7 +188,7 @@ class Dataset:
         return df_min_max
 
     def has_values(self, variable):
-        url = variable + requests.utils.quote(f'&orderByMinMax("{variable}")')
+        url = variable + "&" + requests.utils.quote(f'orderByMinMax("{variable}")')
         return not self.dataset_tabledap_query(url).empty
 
     def get_profile_ids(self, collapse_time_profile_ids=False):
@@ -259,7 +260,7 @@ class Dataset:
                 v for v in ("latitude", "longitude")
                 if v in subset_variables and v not in profile_variable_list
             ]
-        profile_ids = self.dataset_tabledap_query(f"{','.join(identity)}&distinct()")
+        profile_ids = feature_inventory(self, identity, profile_variable_list)
 
         if profile_ids.empty and "time" not in profile_variable_list:
             # ERDDAP drops rows whose requested columns are ALL missing, so a
@@ -316,13 +317,12 @@ class Dataset:
         url = ",".join(vars) + f'&orderByCount("{",".join(groupby)}")' + time_query
 
         try:
-            df_count = self.dataset_tabledap_query(url)
-        except HTTPError as e:
-            response = e.response
-
-            self.logger.error(
-                f"HTTP ERROR during count: {response.status_code} {response.reason}"
+            df_count = (
+                self.dataset_tabledap_query(url) if skip_full_count
+                else grouped_query(self, url, groupby, "sum")
             )
+        except (HTTPError, ResponseTooLargeError) as e:
+            self.logger.error(f"Count query failed: {e}")
             return pd.DataFrame()
 
         if skip_full_count and not df_count.empty:

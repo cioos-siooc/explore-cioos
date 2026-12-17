@@ -26,6 +26,12 @@ feature, or a feature and a day) with the distinct values, counts,
 minimum/maximum, or first row, instead of the records themselves. Adding
 `time/86400` to the grouping groups by UTC day.
 
+A query that exceeds 500 MB or that ERDDAP rejects as too large is not
+retried in smaller pieces. The query fails and the dataset's harvest page
+shows `EXPLORER_RESPONSE_LIMIT` or `ERDDAP_QUERY_LIMIT` with the URL. A failed
+per-feature count, trajectory-day count or track query then takes its
+fallback, as for any other error.
+
 Supported types: `TimeSeries`, `Profile`, `TimeSeriesProfile`, `Trajectory`,
 `TrajectoryProfile` (tabledap) and `Grid` (griddap). Any other
 `cdm_data_type` (e.g. `Point`, `Other`) is skipped with
@@ -124,12 +130,49 @@ flowchart TD
 Unchanged datasets are not re-harvested. The loader only bumps their
 `verified_at` and keeps their stored rows.
 
+### Incremental feature queries
+
+When an incremental harvest reaches feature extraction, it reuses summaries
+from the worker's `harvester_cache/summaries` volume directory (10 GB limit).
+It requests the full distinct station and profile ID list, including any
+subset-table positions. It also lists trajectory IDs when the server
+advertises them in `subsetVariables`; that listing only feeds the cache, so it
+is skipped on a full harvest and a failure there does not fail the dataset.
+IDs derived from time retain the
+time-window strategy. The earlier Croissant skip still applies.
+
+For each cached grouped query, the harvester first reads the interval after
+the last processed timestamp through the new coverage end. It compares the
+inventory with the combined saved and recent IDs, drops retired IDs and
+requests history only for IDs still missing. Station and cast together
+identify a profile.
+String IDs use up to eight sequential batches of 6,000 encoded characters.
+Consecutive integer IDs use a range. Unsafe filters, large batches and
+incompatible grouping keys fall back to a complete grouped query.
+
+The raw trajectory fallback also checks recent observations before fetching
+older data for missing missions. It stores daily aggregates and reduced
+fixes. Without an inventory the harvester uses the time interval alone.
+If an ID first appears in both recent and historical data, its earlier
+records may wait for a full refresh.
+
+The time bounds come from `time_coverage_start` and `time_coverage_end`,
+falling back to the listing. Missing or invalid bounds disable time-based
+reuse. Profile inventories can still be compared without dates. Summary
+keys rotate every 30 days, staggered by dataset. A changed start, earlier
+end, changed variable list or missing summary also leads to a fresh query.
+Changes within an existing profile and historical edits under existing IDs
+may wait until a full scan. Use `force=true` to reconcile them immediately.
+
+### Request limits
+
 Datasets are harvested **one at a time per server**. Responses are streamed
-and abandoned past 200 MB (`RESPONSE_TOO_LARGE`). Transient statuses (408,
-413, 500, 502, 503, 520, 522, 524) are retried 3 times with backoff; each data
-request may take up to 1 hour. A 404 and ERDDAP's "no matching results",
-"too much data" and "orderByCount not available" errors are read as an empty
-result, which sends the step to its fallback rather than failing the dataset.
+and abandoned past 500 MB (`RESPONSE_TOO_LARGE`). Transient statuses (408,
+413, 502, 503, 520, 522, 524) are retried 3 times with backoff; each data
+request may take up to 1 hour. HTTP 500 responses are inspected immediately
+because ERDDAP uses them for query errors. A 404, "no matching results" or
+"orderByCount not available" is treated as an empty result. A tabledap
+"too much data" response fails the query (`RESPONSE_TOO_LARGE`).
 A 504 is not retried immediately: ERDDAP keeps computing the query after the
 gateway gives up, so the whole dataset is retried once at the end of the
 server's pass, at least 20 minutes after the first 504, to pick up the cached
@@ -242,12 +285,15 @@ covered, most within a single day (a per-dive counter, as on the C-PROOF
 gliders), is kept as published but flagged `TRAJECTORY_ID_PER_SEGMENT`.
 
 **Fallback** for servers without `orderBy` interval grouping, or when the
-server-side query returns nothing: only the id/lat/lon/time(/depth) columns
-are downloaded in monthly chunks (from `time_coverage_start`/`end`; one
-request when those are missing) and reduced locally, with the track taken as
+server-side query returns nothing or is too large: only the id/lat/lon/time(/depth) columns
+are downloaded in monthly chunks (from the published coverage or listing; one
+request when both are missing) and reduced locally, with the track taken as
 the first fix per 30 minutes. A chunk that fails with an HTTP error is
-skipped; a chunk past the 200 MB cap fails the per-day stats
-(`RESPONSE_TOO_LARGE`).
+skipped. A chunk that exceeds the server or Explore limit fails the
+per-day stats (`RESPONSE_TOO_LARGE`).
+A day grouping timeout (408, 504, 522 or 524) stops the attempt before any
+raw download. If track grouping also fails, the harvester reuses
+the fixes reduced during day counting to avoid downloading the records twice.
 
 The track is best-effort: a failed or oversized track extraction never fails
 a dataset whose per-day stats succeeded, and the loader then keeps the
@@ -338,7 +384,7 @@ are no longer listed upstream (see [Loading](workflow.md#loading)).
 | `NO_PROFILES_FOUND` | skipped | Feature extraction returned nothing (no `cf_role` variable or a failed record count); the message names which |
 | `EMPTY_VARIABLE` | error | A declared variable (`cf_role` ids, time/depth, lat/lon) has no values: its per-feature query returned no rows |
 | `HTTP_ERROR` | error | ERDDAP answered an error status after retries (other than those read as an empty result); the message holds ERDDAP's own error text |
-| `RESPONSE_TOO_LARGE` | error | A required response passed the 200 MB cap |
+| `RESPONSE_TOO_LARGE` | error | A required query was rejected by the ERDDAP server's limit or exceeded the CDE harvester's 500 MB download limit |
 | `UNKNOWN_ERROR` | error | Any other exception |
 | `LOAD_FAILED` | error | Harvested, but the run's database load failed; stored rows kept from the last run |
 

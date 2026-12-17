@@ -26,13 +26,18 @@ from cde_harvester.core.errors import (
     HASH_NO_FILE_LIST,
     ResponseTooLargeError,
 )
+from cde_harvester.core.harvest_warnings import (
+    ERDDAP_QUERY_LIMIT,
+    ERDDAP_TIMEOUT,
+    EXPLORER_RESPONSE_LIMIT,
+)
 from cde_harvester.sources.erddap.dataset import Dataset
 from cde_harvester.user_agent import USER_AGENT
 
 logging.getLogger("urllib3").setLevel(logging.WARNING)
 
 # bytes
-MAX_RESPONSE_SIZE = 2e8
+MAX_RESPONSE_SIZE = 5e8
 
 # Bodies above this spill to disk, so a multi-hundred-MB orderByCount needn't fit in RAM.
 SPOOL_MAX_IN_MEMORY = 8 * 1024 * 1024
@@ -49,7 +54,7 @@ CACHE_TTL_SECONDS = 12 * 3600
 
 # Mixed into every Croissant hash: bump it when a harvester or schema change must
 # reach every dataset, so the next run re-harvests instead of skipping as unchanged.
-HARVEST_VERSION = 4
+HARVEST_VERSION = 7
 
 # Servers that moved, current URL -> former. Croissant contentUrls carry the
 # request host, so without this every hash stored before the move would miss.
@@ -71,13 +76,13 @@ class _SpooledBody(tempfile.SpooledTemporaryFile):
     def seekable(self):
         return True
 
-# 500 is retried even though some ERDDAPs use it for "no data" / "query too big":
-# the body is still inspected once retries are exhausted. 413 comes from
+# ERDDAP uses 500 for deterministic query errors including "too much data".
+# Let the caller inspect the body before repeating expensive work. 413 comes from
 # seagull-erddap's WAF on parallel requests; 408/520 are transient timeouts on
 # cioosatlantic/cioospacific. 504 is deliberately absent: ERDDAP keeps compiling
 # and caches the result, so the harvester retries at the end of the pass instead
 # (see gateway_timeouts).
-_RETRY_STATUSES = (408, 413, 500, 502, 503, 520, 522, 524)
+_RETRY_STATUSES = (408, 413, 502, 503, 520, 522, 524)
 
 
 _ERDDAP_SOURCE_RE = re.compile(
@@ -258,13 +263,38 @@ class ERDDAP:
         if dataset is not None:
             dataset.queried_urls.append(decoded_url)
 
-        response, body = self._fetch(
-            url_combined, decoded_url, logger, cache=cache and self.cache_requests
-        )
+        try:
+            response, body = self._fetch(
+                url_combined, decoded_url, logger, cache=cache and self.cache_requests
+            )
+        except ResponseTooLargeError:
+            if dataset is not None:
+                dataset.warnings.add(
+                    EXPLORER_RESPONSE_LIMIT,
+                    "The CDE harvester stopped downloading at its own 500 MB "
+                    "limit; ERDDAP did not reject the request. Check whether "
+                    "server-side grouping is available.",
+                    items=[decoded_url],
+                )
+            raise
+        except requests.Timeout:
+            if dataset is not None:
+                dataset.warnings.add(
+                    ERDDAP_TIMEOUT, "Explore timed out waiting for ERDDAP. "
+                    "Check request duration and server load.", items=[decoded_url],
+                )
+            raise
         if response.status_code == 504 and dataset is not None:
             self.gateway_timeouts.setdefault(dataset.id, time.monotonic())
 
         try:
+            if dataset is not None and response.status_code in (408, 504, 522, 524):
+                dataset.warnings.add(
+                    ERDDAP_TIMEOUT,
+                    f"HTTP {response.status_code} timeout. Check ERDDAP query duration "
+                    "and reverse proxy timeout settings.",
+                    items=[decoded_url],
+                )
             original_hostname = urlparse(url_combined).hostname
             actual_hostname = urlparse(response.url).hostname
 
@@ -295,6 +325,18 @@ class ERDDAP:
                 response.status_code == 500
                 and "You are requesting too much data." in response.text
             ):
+                if dataset is not None:
+                    dataset.warnings.add(
+                        ERDDAP_QUERY_LIMIT,
+                        "The ERDDAP server rejected the query as too large under "
+                        "its own limit. Review the server's limits and the cost of "
+                        "the requested aggregation.",
+                        items=[decoded_url],
+                    )
+                    if url.startswith("/tabledap/"):
+                        raise ResponseTooLargeError(
+                            f"ERDDAP server limit: request rejected as too large: {decoded_url}"
+                        )
                 logger.error("Query too big for the server")
                 no_data = True
             elif response.status_code != 200:
@@ -306,7 +348,13 @@ class ERDDAP:
                     body, encoding=response.encoding or "utf-8", errors="replace"
                 )
                 # skip units line
-                return pd.read_csv(text_body, skiprows=skiprows)
+                # A small ID batch can look numeric even when the full list is text.
+                types = {}
+                if isinstance(dataset, Dataset) and url.startswith("/tabledap/"):
+                    variables = dataset.df_variables
+                    ids = variables["cf_role"].ne("") & variables["type"].eq("String")
+                    types = dict.fromkeys(variables.index[ids], str)
+                return pd.read_csv(text_body, skiprows=skiprows, dtype=types)
             if no_data:
                 logger.error("Empty response")
                 return pd.DataFrame()
@@ -352,8 +400,8 @@ class ERDDAP:
                 total += len(chunk)
                 if total > MAX_RESPONSE_SIZE:
                     raise ResponseTooLargeError(
-                        f"Response exceeds {MAX_RESPONSE_SIZE:.0f} bytes "
-                        f"(aborted after {total}): {decoded_url}"
+                        f"CDE harvester download limit ({MAX_RESPONSE_SIZE / 1e6:.0f} MB) "
+                        f"reached after {total} bytes: {decoded_url}"
                     )
                 spool.write(chunk)
         except BaseException:

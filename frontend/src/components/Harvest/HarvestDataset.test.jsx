@@ -47,6 +47,22 @@ function renderDataset() {
 }
 
 describe("HarvestDataset", () => {
+  it("shows the failed attempt's warnings", async () => {
+    const warnings = [
+      { code: "ERDDAP_TIMEOUT", message: "Check proxy & query duration" },
+    ];
+    installMockHarvestFetch({
+      [PATH]: {
+        history: [{ ...LATEST, warnings }],
+        erddap_url: "https://erddap.example.com/erddap",
+      },
+    });
+    renderDataset();
+    expect(
+      await screen.findByText("ERDDAP request timed out"),
+    ).toBeInTheDocument();
+  });
+
   it("shows the latest attempt's status, reason, and the attempt history table", async () => {
     installMockHarvestFetch({
       [PATH]: {

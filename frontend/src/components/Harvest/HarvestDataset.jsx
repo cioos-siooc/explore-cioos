@@ -80,6 +80,8 @@ export default function HarvestDataset() {
   const meta = data && data.meta;
   const currentWarnings = data?.currentWarnings || [];
   const latest = history[0];
+  const attemptWarnings =
+    latest?.status === "success" ? [] : latest?.warnings || [];
   // The slug is a transformed source URL; the full erddap_url (and a clean
   // hostname for display) come from the API response.
   const erddapUrl = (data && data.erddap_url) || "";
@@ -202,6 +204,9 @@ export default function HarvestDataset() {
             >
               {latest.error_message}
             </div>
+          )}
+          {attemptWarnings.length > 0 && (
+            <WarningList warnings={attemptWarnings} />
           )}
           {currentWarnings.length > 0 && (
             <WarningList warnings={currentWarnings} />

@@ -1,13 +1,19 @@
 """ERDDAPHarvester chunked flushing: a single server can carry hundreds of large
 CTD datasets, so features flush to disk and reassemble independently of the
 flush interval (mirrors test_obis_harvester_memory.py)."""
+import json
 import os
 from unittest.mock import MagicMock, patch
 
 import cde_harvester.core.frame_spill as frame_spill_module
 import pandas as pd
 import pytest
-from cde_harvester.sources.erddap.harvester import ERDDAPHarvester
+from cde_harvester.core.errors import HASH_CROISSANT_UNSUPPORTED, ResponseTooLargeError
+from cde_harvester.sources.erddap.harvester import (
+    DatasetHarvestError,
+    ERDDAPHarvester,
+    harvest_dataset,
+)
 from conftest import ERDDAP_URL, build_mock_dataset
 
 
@@ -214,3 +220,17 @@ def test_oversize_responses_are_not_retried_after_a_gateway_timeout():
     assert calls == ["ds_0"]
     sleep.assert_not_called()
     assert result.attempts["reason_code"].tolist() == ["RESPONSE_TOO_LARGE"]
+
+
+def test_old_version_warning_survives_failed_harvest():
+    server = _erddap_mock(1)
+    server.get_croissant_fingerprint.return_value = (None, False, HASH_CROISSANT_UNSUPPORTED)
+    with (
+        patch("cde_harvester.sources.erddap.harvester.CDEComplianceChecker"),
+        patch("cde_harvester.sources.erddap.harvester.extract_features",
+              side_effect=ResponseTooLargeError()),
+        pytest.raises(DatasetHarvestError) as failure,
+    ):
+        harvest_dataset(server, "ds_0")
+    warnings = json.loads(failure.value.attempt["warnings"])
+    assert warnings[0]["code"] == "ERDDAP_VERSION"

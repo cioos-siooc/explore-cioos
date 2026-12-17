@@ -29,6 +29,13 @@ from cde_harvester.core.harvest_warnings import (
     TRAJECTORY_ID_PER_SEGMENT,
 )
 from cde_harvester.sources.erddap.client import ERDDAP
+from cde_harvester.sources.erddap.windows import (
+    coverage,
+    feature_inventory,
+    grouped_query,
+    id_constraints,
+    time_constraint,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -72,10 +79,10 @@ def _bucket_index_to_day(series):
 def _day_counts(dataset, traj_var):
     """`latitude` is counted because `time` is the group-by column."""
     request_vars = ([traj_var] if traj_var else []) + ["time", "latitude"]
-    url = ",".join(request_vars) + requests.utils.quote(
-        f'&orderByCount("{_day_group(traj_var)}")'
+    url = ",".join(request_vars) + "&" + requests.utils.quote(
+        f'orderByCount("{_day_group(traj_var)}")'
     )
-    df = dataset.dataset_tabledap_query(url)
+    df = grouped_query(dataset, url, request_vars[:-1], "sum")
     if df.empty:
         return df
     df = df.rename(columns={"latitude": "n_records"})
@@ -99,10 +106,10 @@ def _constant_depth(dataset):
 def _day_depths(dataset, traj_var):
     """Two rows per group (min and max); collapsed by the caller."""
     request_vars = ([traj_var] if traj_var else []) + ["time", "depth"]
-    url = ",".join(request_vars) + requests.utils.quote(
-        f'&orderByMinMax("{_day_group(traj_var)},depth")'
+    url = ",".join(request_vars) + "&" + requests.utils.quote(
+        f'orderByMinMax("{_day_group(traj_var)},depth")'
     )
-    return dataset.dataset_tabledap_query(url)
+    return grouped_query(dataset, url, request_vars[:-1], "depth")
 
 
 def _to_days(df, traj_var):
@@ -119,36 +126,28 @@ def _to_days(df, traj_var):
     return df
 
 
-def _iter_raw_chunks(dataset, traj_var, has_depth):
-    """Monthly chunks: a 1Hz glider's year-wide download was ~330MB against the
-    200MB response cap. Failed chunks are skipped."""
+def _iter_raw_chunks(dataset, traj_var, has_depth, since=None, constraint=""):
+    """Monthly chunks: a 1Hz glider's year-wide download was ~330MB. Chunks
+    failing with an HTTP error are skipped."""
     request_vars = ([traj_var] if traj_var else []) + ["latitude", "longitude", "time"]
     if has_depth:
         request_vars.append("depth")
-    columns = ",".join(request_vars)
+    columns = ",".join(request_vars) + constraint
 
-    start = pd.to_datetime(
-        dataset.globals.get("time_coverage_start"), errors="coerce", utc=True
-    )
-    end = pd.to_datetime(
-        dataset.globals.get("time_coverage_end"), errors="coerce", utc=True
-    )
-
-    if pd.isna(start) or pd.isna(end):
-        chunks = [""]
-    else:
-        # The final bound past the end makes a dataset shorter than one chunk
-        # still yield exactly one query.
-        bounds = list(
-            pd.date_range(start.floor("D"), end.ceil("D"), freq=pd.DateOffset(months=1))
-        )
-        bounds.append(end.ceil("D") + pd.Timedelta(days=1))
-        chunks = [
-            f"&time>={a.strftime('%Y-%m-%dT%H:%M:%SZ')}&time<{b.strftime('%Y-%m-%dT%H:%M:%SZ')}"
-            for a, b in zip(bounds[:-1], bounds[1:], strict=True)
-        ]
-
-    for time_query in chunks:
+    summaries = vars(dataset).get("summaries")
+    if summaries is not None:
+        columns += summaries.constraint(since)
+    bounds = coverage(dataset)
+    if bounds:
+        start, end = bounds
+        if since is not None:
+            start = since.floor("D")
+    while True:
+        if bounds:
+            stop = min(start + pd.DateOffset(months=1), end)
+            time_query = time_constraint(start, stop)
+        else:
+            time_query = ""
         try:
             df = dataset.dataset_tabledap_query(columns + time_query)
         except HTTPError as e:
@@ -159,18 +158,56 @@ def _iter_raw_chunks(dataset, traj_var, has_depth):
                 items=[f"{time_query} ({e})"],
                 count=1,
             )
-            continue
-        if df.empty:
-            continue
-        yield df
+        else:
+            if not df.empty:
+                yield df
+        if not bounds or stop == end:
+            break
+        start = stop
 
 
 def _day_stats_via_chunked_download(dataset, traj_var, has_depth):
+    summaries = vars(dataset).get("summaries")
+    key = ("raw", traj_var, has_depth)
+    since, previous, changed = summaries.entry(key) if summaries else (None, None, False)
+    missing = set()
+    if previous is not None and summaries.inventory is not None and traj_var:
+        current = set(summaries.inventory[traj_var].astype(str))
+        old = set(previous[0][traj_var])
+        if current != old:
+            missing = current - old
+            previous = tuple(frame.loc[frame[traj_var].isin(current)] for frame in previous)
+            changed = False
+    if changed:
+        since, previous = None, None
+
     frames = []
-    for df in _iter_raw_chunks(dataset, traj_var, has_depth):
+    fixes = []
+    if previous is not None:
+        frames.append(previous[0])
+        fixes.append(previous[1])
+
+    def chunks():
+        if previous is None or since < summaries.end:
+            for chunk in _iter_raw_chunks(dataset, traj_var, has_depth, since):
+                if missing:
+                    missing.difference_update(chunk[traj_var].astype(str))
+                yield chunk
+        if missing:
+            filters = id_constraints(dataset, traj_var, sorted(missing))
+            constraint = filters[0] if filters and len(filters) == 1 else ""
+            constraint += f"&time<={since.isoformat().replace('+00:00', 'Z')}"
+            for chunk in _iter_raw_chunks(dataset, traj_var, has_depth, constraint=constraint):
+                yield chunk.loc[chunk[traj_var].astype(str).isin(missing)]
+
+    for df in chunks():
         df = _to_days(df, traj_var)
         if df.empty:
             continue
+        fixes.append(_first_fix_per_interval(
+            df[([traj_var] if traj_var else []) + ["time", "latitude", "longitude"]],
+            traj_var, TRACK_FALLBACK_INTERVAL_SECONDS,
+        ))
         group_cols = ([traj_var] if traj_var else []) + ["day"]
         agg = {"n_records": ("latitude", "count")}
         if has_depth:
@@ -182,21 +219,29 @@ def _day_stats_via_chunked_download(dataset, traj_var, has_depth):
     if not frames:
         return pd.DataFrame()
 
+    dataset._fallback_fixes = pd.concat(fixes, ignore_index=True)
+    if previous is not None:
+        dataset._fallback_fixes = _first_fix_per_interval(
+            dataset._fallback_fixes, traj_var, TRACK_FALLBACK_INTERVAL_SECONDS
+        )
     merged = pd.concat(frames, ignore_index=True)
     group_cols = ([traj_var] if traj_var else []) + ["day"]
     agg = {"n_records": ("n_records", "sum")}
     if has_depth:
         agg["depth_min"] = ("depth_min", "min")
         agg["depth_max"] = ("depth_max", "max")
-    return merged.groupby(group_cols, dropna=False).agg(**agg).reset_index()
+    days = merged.groupby(group_cols, dropna=False).agg(**agg).reset_index()
+    if summaries is not None and TRAJECTORY_DATA_INCOMPLETE not in dataset.warnings.codes():
+        summaries.write(key, (days, dataset._fallback_fixes))
+    return days
 
 
 def _profile_fixes(dataset, traj_var, profile_var):
     """The fix at each profile's first sample, via orderByMin.
 
     NOT distinct() over (traj, profile, lat, lon): gliders interpolate lat/lon
-    per sample, so distinct() returns ~one row per SAMPLE (seen at 255MB against
-    the 200MB cap). Cached so extract_day_stats and extract_track_points share
+    per sample, so distinct() returns ~one row per SAMPLE (seen at 255MB).
+    Cached so extract_day_stats and extract_track_points share
     one request.
     """
     cached = getattr(dataset, "_trajectory_profile_fixes", None)
@@ -205,11 +250,10 @@ def _profile_fixes(dataset, traj_var, profile_var):
     request_vars = [v for v in (traj_var, profile_var) if v] + [
         "time", "latitude", "longitude",
     ]
-    group = ",".join(v for v in (traj_var, profile_var) if v)
-    df = dataset.dataset_tabledap_query(
-        ",".join(request_vars)
-        + requests.utils.quote(f'&orderByMin("{group},time")')
-    )
+    keys = request_vars[:-3]
+    group = ",".join(keys)
+    url = ",".join(request_vars) + "&" + requests.utils.quote(f'orderByMin("{group},time")')
+    df = grouped_query(dataset, url, keys, "first")
     dataset._trajectory_profile_fixes = df
     return df
 
@@ -366,17 +410,17 @@ def extract_track_points(dataset, per_profile=False):
             group_prefix = f"{traj_var}," if traj_var else ""
 
             def _query_at_interval(interval_seconds):
-                url = ",".join(request_vars) + requests.utils.quote(
-                    f'&orderByMin("{group_prefix}time/{interval_seconds},time")'
+                url = ",".join(request_vars) + "&" + requests.utils.quote(
+                    f'orderByMin("{group_prefix}time/{interval_seconds},time")'
                 )
-                return dataset.dataset_tabledap_query(url)
+                return grouped_query(dataset, url, [], "append")
 
             interval = _choose_track_interval_seconds(
                 getattr(dataset, "_trajectory_day_count", 0)
             )
             try:
                 points = _query_at_interval(interval)
-            except HTTPError:
+            except (HTTPError, ResponseTooLargeError):
                 if interval == TRACK_DAY_SECONDS:
                     raise
                 # A fine bucket is the expensive query; daily fixes still
@@ -386,26 +430,18 @@ def extract_track_points(dataset, per_profile=False):
             if not points.empty:
                 points["time"] = ERDDAP.parse_erddap_dates(points["time"])
                 points = _first_fix_per_interval(points, traj_var, interval)
-    except HTTPError:
+    except (HTTPError, ResponseTooLargeError):
         log.warning(
             "Server-side track-point grouping failed for %s; falling back to "
             "chunked download + local daily downsample", dataset.id,
         )
         points = pd.DataFrame()
 
-    if points.empty:
-        # Also used for TrajectoryProfile: a fixed-bucket track is an
-        # acceptable degradation when the server lacks orderBy grouping.
-        frames = []
-        for df in _iter_raw_chunks(dataset, traj_var, has_depth=False):
-            df = df.copy()
-            df["time"] = ERDDAP.parse_erddap_dates(df["time"])
-            reduced = _first_fix_per_interval(
-                df, traj_var, TRACK_FALLBACK_INTERVAL_SECONDS
-            )
-            if not reduced.empty:
-                frames.append(reduced)
-        points = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+    if points.empty and "_fallback_fixes" in vars(dataset):
+        points = dataset._fallback_fixes
+    elif points.empty:
+        _day_stats_via_chunked_download(dataset, traj_var, has_depth=False)
+        points = vars(dataset).get("_fallback_fixes", pd.DataFrame())
 
     if points.empty:
         log.warning("No track points found for %s", dataset.id)
@@ -494,6 +530,17 @@ def extract_day_stats(dataset, count_profiles=False):
     profile_var = dataset.profile_id_variable
     has_depth = "depth" in dataset.variables_list
 
+    summaries = vars(dataset).get("summaries")
+    if (
+        traj_var and summaries is not None and summaries.store is not None
+        and summaries.incremental and traj_var in dataset.subset_variables()
+    ):
+        # Only feeds the incremental cache; without it the harvest is a full scan.
+        try:
+            feature_inventory(dataset, [traj_var], [traj_var])
+        except (HTTPError, ResponseTooLargeError):
+            log.warning("Trajectory ID listing failed for %s", dataset.id, exc_info=True)
+
     if not traj_var:
         log.warning("No cf_role=trajectory_id variable; treating dataset as one trajectory")
 
@@ -508,7 +555,10 @@ def extract_day_stats(dataset, count_profiles=False):
                 .agg(n_records=("n_records", "sum"))
                 .reset_index()
             )
-    except HTTPError:
+    except (HTTPError, ResponseTooLargeError) as error:
+        response = getattr(error, "response", None)
+        if response is not None and response.status_code in (408, 504, 522, 524):
+            raise
         log.warning(
             "Server-side day grouping failed for %s; falling back to "
             "chunked download + local reduction", dataset.id,

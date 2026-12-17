@@ -22,6 +22,7 @@ from cde_harvester.core.harvest_warnings import (
 from cde_harvester.dataset_types.geo import classify_profile_location
 from cde_harvester.sources.erddap.client import ERDDAP, ResponseTooLargeError
 from cde_harvester.sources.erddap.dataset import is_valid_duration
+from cde_harvester.sources.erddap.windows import grouped_query
 
 
 def _axis_bounds_from_metadata(dataset, axis):
@@ -202,11 +203,11 @@ def _extract_day_sets(
         if v not in group_vars + ["time"] + record_columns
     ]
     request_vars = group_vars + ["time"] + record_columns + eov_columns
-    url = ",".join(request_vars) + requests.utils.quote(
-        f'&orderByCount("{day_bucket_group(group_vars)}")'
+    url = ",".join(request_vars) + "&" + requests.utils.quote(
+        f'orderByCount("{day_bucket_group(group_vars)}")'
     )
     try:
-        df_days = dataset.dataset_tabledap_query(url)
+        df_days = grouped_query(dataset, url, group_vars + ["time"], "sum")
     except (HTTPError, ResponseTooLargeError):
         # e.g. an old ERDDAP without orderBy interval grouping
         dataset.warnings.add(
@@ -216,8 +217,7 @@ def _extract_day_sets(
         return None
 
     if df_days.empty:
-        # erddap_csv_to_df turns "no operator found" / "too much data" 500s
-        # into an empty frame rather than raising.
+        # ERDDAP's "no operator found" 500 becomes an empty frame.
         dataset.warnings.add(
             DAY_COUNT_FALLBACK,
             "Per-feature day count returned nothing; using the time span",
