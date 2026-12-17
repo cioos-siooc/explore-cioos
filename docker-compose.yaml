@@ -299,6 +299,14 @@ services:
       # pandas working set, and 6 OOM'd the container. Raise it together with
       # HARVESTER_MEM_LIMIT.
       HARVEST_WORKER_LIMIT: ${HARVEST_WORKER_LIMIT:-3}
+      # pg_dump backups to object storage; unset = none. A per-database prefix,
+      # e.g. s3://cioos-juno-cde-harvest/production. Here, not in job_vars: flows
+      # inherit this env, and job_vars are stored in plain text in the Prefect DB.
+      CDE_BACKUP_URL: ${CDE_BACKUP_URL:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_ENDPOINT_URL: ${AWS_ENDPOINT_URL:-https://objets.juno.calculquebec.ca}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
     # memswap_limit == mem_limit gives this container ZERO swap, so a runaway
     # harvest is OOM-killed in its own cgroup instead of grinding through host
     # swap (which once livelocked the box until a hard reboot). Keep both
