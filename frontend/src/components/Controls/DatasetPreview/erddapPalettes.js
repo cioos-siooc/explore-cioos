@@ -1,7 +1,8 @@
 // ERDDAP `colorBarPalette` names mapped to colours. The server's .cpt files 404
 // (/erddap/download/*.cpt, /erddap/images/*.cpt), so the mapping lives here.
-// These ten cover ~95% of declared usage in the OGSL catalogue; the rest fall
-// through to the index palette in previewColors.js. KT_* are cmocean.
+// Every non-rainbow palette the catalogue declares except Topography (a
+// land/sea map with a break at 0); the rest fall through to the index palette
+// in previewColors.js. KT_* are cmocean.
 // Whole ramps, read two ways: previewColorScales.js draws them for the colour
 // dimension, and paletteColorFor() projects one to a single stop per variable.
 
@@ -55,6 +56,72 @@ const PALETTES = {
     [0.5, "#a08a4b"],
     [0.75, "#6f5c3d"],
     [1, "#3a3327"],
+  ],
+  KT_amp: [
+    [0, "#f1edec"],
+    [0.25, "#d7a291"],
+    [0.5, "#c0583b"],
+    [0.75, "#8e1029"],
+    [1, "#3c0912"],
+  ],
+  KT_tempo: [
+    [0, "#fff6f4"],
+    [0.25, "#a1c1a1"],
+    [0.5, "#2a937f"],
+    [0.75, "#1b5867"],
+    [1, "#151d44"],
+  ],
+  KT_ice: [
+    [0, "#040613"],
+    [0.25, "#383975"],
+    [0.5, "#427bb7"],
+    [0.75, "#7bbfd0"],
+    [1, "#eafdfd"],
+  ],
+  KT_matter: [
+    [0, "#feedb0"],
+    [0.25, "#f29567"],
+    [0.5, "#ce4356"],
+    [0.75, "#821c63"],
+    [1, "#2f0f3e"],
+  ],
+  KT_balance: [
+    [0, "#181c43"],
+    [0.25, "#3888ba"],
+    [0.5, "#f1eceb"],
+    [0.75, "#bf573a"],
+    [1, "#3c0912"],
+  ],
+  KT_curl: [
+    [0, "#151d44"],
+    [0.25, "#2d9580"],
+    [0.5, "#fdf5f4"],
+    [0.75, "#c35861"],
+    [1, "#340d35"],
+  ],
+  KT_phase: [
+    [0, "#a8780d"],
+    [0.25, "#df2a93"],
+    [0.5, "#7d73f0"],
+    [0.75, "#0c987c"],
+    [1, "#a8780d"],
+  ],
+  // ERDDAP's own six-band blues, from its WEB-INF/cptfiles.
+  Ocean: [
+    [0, "#0f1e3c"],
+    [0.2, "#28486c"],
+    [0.4, "#385c80"],
+    [0.6, "#487094"],
+    [0.8, "#5983a9"],
+    [1, "#7aaad2"],
+  ],
+  OceanDepth: [
+    [0, "#7aaad2"],
+    [0.2, "#5983a9"],
+    [0.4, "#487094"],
+    [0.6, "#385c80"],
+    [0.8, "#28486c"],
+    [1, "#0f1e3c"],
   ],
   TopographyDepth: [
     [0, "#04295c"],

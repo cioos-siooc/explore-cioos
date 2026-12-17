@@ -47,16 +47,16 @@ test("every palette colour is dark enough to see on a white panel", () => {
 });
 
 test("an unmapped or missing palette answers with nothing", () => {
-  // 82% of variables declare no palette at all, and 32 of the 42 ERDDAP ones are
-  // not mapped — both fall through to the index list.
-  assert.equal(paletteColorFor("Ocean"), undefined);
+  // 82% of variables declare no palette at all, and an unmapped ERDDAP one
+  // falls through to the index list the same way.
+  assert.equal(paletteColorFor("Topography"), undefined);
   assert.equal(paletteColorFor(""), undefined);
   assert.equal(paletteColorFor(undefined), undefined);
 });
 
 test("a declared palette beats the variable's place in the list", () => {
   assert.equal(defaultColorFor({ palette: "KT_thermal" }, 3), "#a52c60");
-  assert.equal(defaultColorFor({ palette: "Ocean" }, 3), SWATCHES[3]);
+  assert.equal(defaultColorFor({ palette: "Topography" }, 3), SWATCHES[3]);
 });
 
 test("without a palette the colour is the panel position, and it wraps", () => {
