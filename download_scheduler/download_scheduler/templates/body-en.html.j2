@@ -1,0 +1,36 @@
+{% import "email_parts.html.j2" as ui %}
+{% if status == "failed" %}
+{{ ui.badge("error", "Download failed") }}
+{{ ui.h1("Your download failed") }}
+{% call ui.p() %}We have been notified of the failed query and are working to resolve it.{% endcall %}
+{% elif status == "no-data" %}
+{{ ui.badge("warn", "No data found") }}
+{{ ui.h1("Your query didn't find any data") }}
+{% call ui.p() %}Please try again with a larger selection area or different filters.{% endcall %}
+{% call ui.p() %}What each dataset returned is in the README.md of the package below, available for {{ retention_days }} days.{% endcall %}
+{{ ui.button(download_url, "Download the report") }}
+{% else %}
+{% if status == "over-limit" %}
+{{ ui.badge("warn", "Download cut off") }}
+{{ ui.h1("Your download is ready, but was cut off") }}
+{% call ui.p() %}Your selection held more data than one download allows, so it was cut off to return less data. If needed, please try again with a smaller selection area or more selective filters.{% endcall %}
+{% else %}
+{{ ui.badge("success", "Download complete") }}
+{{ ui.h1("Your download is ready") }}
+{% call ui.p() %}Your CIOOS Data Explorer download has completed successfully.{% endcall %}
+{% endif %}
+{{ ui.button(download_url, "Download your data (.zip)") }}
+{% call ui.p(muted=True) %}Available for {{ retention_days }} days, after which it is deleted. Or copy this link: {{ ui.link(download_url) }}{% endcall %}
+{% if failed_datasets %}
+{{ ui.callout("warn", "Some datasets could not be included", failed_datasets, "reason", "Source response:") }}
+{% endif %}
+{% if fallback_datasets %}
+{{ ui.callout("info", "Delivered as CSV rather than the format you chose", fallback_datasets, "reason") }}
+{% endif %}
+{{ ui.h2("What's in the zip") }}
+{% call ui.p() %}<strong>README.md</strong> lists what was included and why anything was left out. The <strong>data</strong> folder holds one folder per dataset with its data, its citation and its source metadata; the <strong>citation</strong> folder has every citation in citations.txt (also .bib and .ris) and every licence in licences.txt. Please cite every dataset you use.{% endcall %}
+{% if dataset_urls %}
+{{ ui.h2("Sources") }}
+{{ ui.sources(dataset_urls) }}
+{% endif %}
+{% endif %}

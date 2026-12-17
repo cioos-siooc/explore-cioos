@@ -18,10 +18,13 @@ vi.mock("../DatasetPreviewPlot/DatasetPreviewPlot.jsx", async () => {
   return {
     default: function MockPlot() {
       if (plotCrash.error) throw plotCrash.error;
-      const { sharedAxis, panels, plotType, availableHeight } =
+      const { sharedAxis, panels, plotType, availableHeight, erddapGraphs } =
         usePreviewPlot();
       return (
-        <div data-testid="preview-plot">
+        <div
+          data-testid="preview-plot"
+          data-erddap-graph={erddapGraphs.map((graph) => graph.url).join(" ")}
+        >
           {`${sharedAxis}|${panels.join(",")}|${plotType}|${typeof availableHeight}`}
         </div>
       );
@@ -257,6 +260,25 @@ describe("DatasetPreview", () => {
   });
 
   describe("the modal shell", () => {
+    it("hands the plot an ERDDAP graph of the rows it draws", async () => {
+      open({
+        dataset: {
+          ...DATASET,
+          erddap_url: "https://erddap.example/erddap/tabledap/d1.html",
+        },
+        previewQuery:
+          "https://erddap.example/erddap/tabledap/d1.json?&profile=~%22record-1%22",
+      });
+      await waitFor(() =>
+        expect(screen.getByTestId("preview-plot")).toBeInTheDocument(),
+      );
+      expect(screen.getByTestId("preview-plot")).toHaveAttribute(
+        "data-erddap-graph",
+        "https://erddap.example/erddap/en/tabledap/d1.graph?temperature,depth" +
+          "&profile=~%22record-1%22&.draw=linesAndMarkers&.yRange=%7C%7Cfalse%7C",
+      );
+    });
+
     it("clears the record — and with it every plot param — on close", async () => {
       const { user, setInspectRecordID } = open();
       await user.click(screen.getByRole("button", { name: /close/i }));

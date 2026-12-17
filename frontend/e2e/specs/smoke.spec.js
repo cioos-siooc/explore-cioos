@@ -14,14 +14,36 @@ test.describe("the app boots", () => {
   }) => {
     await page.goto("/?lang=en");
     await waitForMapReady(page);
-    await expect(page).toHaveURL(/[?&]bounds=/);
-    const [west, south, east, north] = new URL(page.url()).searchParams
-      .get("bounds")
-      .split(",")
-      .map(Number);
+    await expect(page).toHaveURL(/[?&]lat=/);
+    // The link carries only the camera, rounded to about a pixel, so the
+    // framed box is rebuilt from it and the canvas size (512 px tiles).
+    const search = new URL(page.url()).searchParams;
+    const [lat, lon, zoom] = ["lat", "lon", "zoom"].map((key) =>
+      Number(search.get(key)),
+    );
+    const { width, height } = await page
+      .locator(".maplibregl-canvas")
+      .evaluate((canvas) => ({
+        width: canvas.clientWidth,
+        height: canvas.clientHeight,
+      }));
+    const worldPx = 512 * 2 ** zoom;
+    const degreesPerPx = 360 / worldPx;
+    const mercatorY = (latitude) =>
+      (0.5 -
+        Math.log(Math.tan(Math.PI / 4 + (latitude * Math.PI) / 360)) /
+          (2 * Math.PI)) *
+      worldPx;
+    const latitudeAt = (y) =>
+      (360 / Math.PI) * Math.atan(Math.exp((0.5 - y / worldPx) * 2 * Math.PI)) -
+      90;
+    const west = lon - (width / 2) * degreesPerPx;
+    const east = lon + (width / 2) * degreesPerPx;
+    const north = latitudeAt(mercatorY(lat) - height / 2);
+    const south = latitudeAt(mercatorY(lat) + height / 2);
     const [[boxWest, boxSouth], [boxEast, boxNorth]] = defaultMapBounds;
-    // The fit lands on the box's tight sides to within float error.
-    const slack = 1e-6;
+    // The fit lands on the box's tight sides; allow the pixel lost to rounding.
+    const slack = degreesPerPx;
     expect(west).toBeLessThanOrEqual(boxWest + slack);
     expect(south).toBeLessThanOrEqual(boxSouth + slack);
     expect(east).toBeGreaterThanOrEqual(boxEast - slack);

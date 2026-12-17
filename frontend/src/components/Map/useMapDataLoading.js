@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 
-// Data only: the basemap's own fetches are left to the first-paint splash.
+// The basemap too: the first-paint splash gives up before a slow one is in.
 const WATCHED_SOURCE_IDS = [
+  "ofm",
   "cde-tiles",
   "cde-cells",
   "tracks",

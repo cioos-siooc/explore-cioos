@@ -95,7 +95,9 @@ services:
   # stored-procedure changes on every `up`. 1_schema.sql is NEVER applied here
   # (it DROPs tables).
   db_migrate:
-    image: postgres:18-alpine
+    # Same image as db so psql always matches the server's major version.
+    build: ./database
+    platform: linux/x86_64
     depends_on:
       db:
         condition: service_healthy
@@ -210,6 +212,11 @@ services:
         SENTRY_RELEASE: ${SENTRY_RELEASE:-}
         SENTRY_ORG: ${SENTRY_ORG:-}
         SENTRY_PROJECT: ${SENTRY_PROJECT:-}
+        # Analytics: each tracker is on only when both of its values are set.
+        PLAUSIBLE_URL: ${PLAUSIBLE_URL:-}
+        PLAUSIBLE_DOMAIN: ${PLAUSIBLE_DOMAIN:-}
+        MATOMO_URL: ${MATOMO_URL:-}
+        MATOMO_SITE_ID: ${MATOMO_SITE_ID:-}
       # SENTRY_AUTH_TOKEN is a secret, not a build ARG: an ARG stays recoverable
       # from the image with `docker history`. Requires Compose >= 2.23 for the
       # `environment:` secret source below; unset => upload is skipped.
@@ -292,6 +299,14 @@ services:
       # pandas working set, and 6 OOM'd the container. Raise it together with
       # HARVESTER_MEM_LIMIT.
       HARVEST_WORKER_LIMIT: ${HARVEST_WORKER_LIMIT:-3}
+      # pg_dump backups to object storage; unset = none. A per-database prefix,
+      # e.g. s3://cioos-juno-cde-harvest/production. Here, not in job_vars: flows
+      # inherit this env, and job_vars are stored in plain text in the Prefect DB.
+      CDE_BACKUP_URL: ${CDE_BACKUP_URL:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_ENDPOINT_URL: ${AWS_ENDPOINT_URL:-https://objets.juno.calculquebec.ca}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
     # memswap_limit == mem_limit gives this container ZERO swap, so a runaway
     # harvest is OOM-killed in its own cgroup instead of grinding through host
     # swap (which once livelocked the box until a hard reboot). Keep both

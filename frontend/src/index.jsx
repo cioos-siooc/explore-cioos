@@ -1,5 +1,6 @@
 // Imported first: Sentry.init must run before the rest of the app is evaluated.
 import { SentryRoutes } from "./sentry.js";
+import "./analytics.js";
 import React, { Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import i18n from "i18next";
@@ -15,15 +16,10 @@ import { clearLegacyCookies } from "./state/usePersistentState.js";
 // Self-hosted, not Google Fonts, which would hand visitors' IPs to Google
 // (see PrivacyModal).
 import "@fontsource/montserrat/300.css";
-import "@fontsource/montserrat/400.css";
 import "@fontsource/montserrat/500.css";
 import "@fontsource/montserrat/600.css";
 import "@fontsource/montserrat/700.css";
-import "@fontsource/quicksand/300.css";
-import "@fontsource/quicksand/600.css";
 import "@fontsource/sora/600.css";
-
-import "./components/theme.css";
 
 // The admin views are a separate audience; map visitors never download them.
 const HarvestOverview = lazy(
@@ -39,6 +35,17 @@ const HarvestRun = lazy(() => import("./components/Harvest/HarvestRun.jsx"));
 const HarvestDocs = lazy(() => import("./components/Harvest/HarvestDocs.jsx"));
 
 clearLegacyCookies();
+
+// A deploy deletes the previous build's chunks, so a tab opened before it
+// fails its next lazy import. Reload to fetch the new build (the URL carries
+// the state). A page this fresh is the new build already: reloading it again
+// would loop, so let that failure surface instead.
+const STALE_BUILD_MIN_AGE_MS = 10_000;
+window.addEventListener("vite:preloadError", (event) => {
+  if (performance.now() < STALE_BUILD_MIN_AGE_MS) return;
+  event.preventDefault();
+  window.location.reload();
+});
 
 const urlLanguage = new URL(window.location.href).searchParams.get("lang");
 

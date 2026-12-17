@@ -84,7 +84,14 @@ function MapViewProvider({ rangeLevels, coverageRangeLevels, children }) {
   // stays as the backstop for a load that never reports a first paint.
   const reportFirstPaint = useCallback(() => setMapLoaded(true), []);
 
-  const firstPaintPending = loading && !mapLoaded;
+  const [splashExpired, setSplashExpired] = useState(false);
+  const firstPaintPending = loading && !mapLoaded && !splashExpired;
+  useEffect(() => {
+    if (!firstPaintPending) return;
+    const timer = setTimeout(() => setSplashExpired(true), 1500);
+    return () => clearTimeout(timer);
+  }, [firstPaintPending]);
+
   // Data tiles or a WMS image on the wire, past the first paint's splash.
   const [dataLoading, setDataLoading] = useState(false);
 
@@ -108,9 +115,10 @@ function MapViewProvider({ rangeLevels, coverageRangeLevels, children }) {
     if (Object.values(shared).every((value) => value !== undefined)) {
       return shared;
     }
-    // No camera to restore: Map fits defaultMapBounds to the canvas and
-    // pushes the real view at first paint. Zoom 0 is under every zoom tier,
-    // as that fit is on an ordinary screen.
+    // No camera to restore: Map fits the shared polygon (else
+    // defaultMapBounds) to the canvas and pushes the real view at first
+    // paint. Zoom 0 is under every zoom tier, as that fit is on an ordinary
+    // screen.
     return { zoom: 0 };
   });
   const { zoom } = mapView;

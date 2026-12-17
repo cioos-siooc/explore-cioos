@@ -39,6 +39,8 @@ function isValid(notice) {
     (notice.background === undefined || HEX_COLOR.test(notice.background)) &&
     (notice.icon === undefined || NOTICE_ICONS.includes(notice.icon)) &&
     (notice.css === undefined || typeof notice.css === "string") &&
+    (notice.everyVisit === undefined ||
+      typeof notice.everyVisit === "boolean") &&
     (notice.tone === undefined || NOTICE_TONES.includes(notice.tone))
   );
 }
@@ -124,6 +126,9 @@ export function noticeStyle(notice) {
 export function useNotices() {
   const [notices, setNotices] = useState([]);
   const [dismissed, setDismissed] = usePersistentState("dismissedNotices", []);
+  // `everyVisit` notices close for this page load only, so they come back on
+  // the next one.
+  const [closedThisVisit, setClosedThisVisit] = useState([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -140,7 +145,12 @@ export function useNotices() {
 
   return {
     notices,
-    undismissed: notices.filter(({ id }) => !dismissed.includes(id)),
-    dismiss: (id) => setDismissed((ids) => [...ids, id]),
+    undismissed: notices.filter(
+      ({ id }) => !dismissed.includes(id) && !closedThisVisit.includes(id),
+    ),
+    dismiss: (id) => {
+      const everyVisit = notices.find((notice) => notice.id === id)?.everyVisit;
+      (everyVisit ? setClosedThisVisit : setDismissed)((ids) => [...ids, id]);
+    },
   };
 }

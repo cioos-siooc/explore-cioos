@@ -17,6 +17,7 @@ def nothing_harvested(mocker):
         )
     })
     mocker.patch.object(harvester, "_run_logger", return_value=mocker.Mock())
+    mocker.patch.object(harvester.get_ckan_records, "submit").return_value.result.return_value = None
     mocker.patch.object(harvester.harvest_erddap, "submit").return_value.result.return_value = empty
     audit = mocker.patch.object(harvester, "_write_run_audit_csvs")
     write = mocker.patch.object(harvester.merge_and_write_csvs, "submit")

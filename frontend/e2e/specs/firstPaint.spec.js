@@ -29,6 +29,23 @@ test.describe("the first paint", () => {
     await context.clock.setSystemTime(FROZEN_TIME);
   });
 
+  test("receives dataset results while the platform catalog is pending", async ({
+    page,
+    context,
+  }) => {
+    const release = await hold(context, /\/api\/platforms$/);
+    try {
+      const results = page.waitForResponse(/\/api\/pointQuery$/, {
+        timeout: 15000,
+      });
+      await page.goto(`/${DEFAULT_VIEW}`, { waitUntil: "commit" });
+      expect((await results).ok()).toBe(true);
+    } finally {
+      release();
+    }
+    await waitForMapReady(page);
+  });
+
   test("clears the splash while track tiles are still loading", async ({
     page,
     context,

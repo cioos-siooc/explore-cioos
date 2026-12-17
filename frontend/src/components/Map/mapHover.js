@@ -295,21 +295,22 @@ export function installHover(
   };
 
   const debouncedHover = debounce((e) => {
-    handleHover(e);
+    if (!map.isMoving()) handleHover(e);
   }, HOVER_DEBOUNCE_MS);
   map.on("mousemove", (e) => {
     latest.current.setHoveredDataset();
     debouncedHover(e);
   });
 
-  // No mousemove fires once the cursor leaves the canvas.
-  map.on("mouseout", () => {
+  const clearHover = () => {
     debouncedHover.cancel();
     setGriddapHovered([]);
     setHexHover(null);
     if (!draw.getMode().includes("draw") && !latest.current.depthToolActive) {
-      map.getCanvas().style.cursor = "grab";
+      if (!map.isMoving()) map.getCanvas().style.cursor = "grab";
       popup.remove();
     }
-  });
+  };
+  map.on("mouseout", clearHover);
+  map.on("movestart", clearHover);
 }

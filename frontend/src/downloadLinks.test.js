@@ -43,6 +43,20 @@ const allFilters = downloadConstraints({
   byDepth: true,
 });
 
+const rectangle = [
+  [-65, 44],
+  [-62, 44],
+  [-62, 45],
+  [-65, 45],
+  [-65, 44],
+];
+const traced = [
+  [-65, 44],
+  [-62, 44],
+  [-63, 45],
+  [-65, 44],
+];
+
 describe("downloadConstraints", () => {
   it("drops each filter the download switches turn off", () => {
     const none = downloadConstraints({
@@ -55,7 +69,7 @@ describe("downloadConstraints", () => {
       endDate: undefined,
       startDepth: undefined,
       endDepth: undefined,
-      polygon: false,
+      polygon: undefined,
     });
   });
 });
@@ -155,19 +169,47 @@ describe("buildDownloadLinks", () => {
   it("flags every filter on an OBIS archive, which is the whole dataset", () => {
     const [obis] = buildDownloadLinks([obisRow], "csv", {
       ...allFilters,
-      polygon: true,
+      polygon: rectangle,
     });
     expect(obis.unapplied).toEqual(["time", "depth", "polygon"]);
     const [whole] = buildDownloadLinks([obisRow], "csv", {});
     expect(whole.unapplied).toEqual([]);
   });
 
-  it("flags a polygon on ERDDAP links, which carry time and depth only", () => {
+  it("cuts ERDDAP links to a drawn rectangle, which is then fully applied", () => {
     const [erddap] = buildDownloadLinks([erddapRow], "csv", {
       ...allFilters,
-      polygon: true,
+      polygon: rectangle,
+    });
+    expect(erddap.unapplied).toEqual([]);
+    const url = decodeURIComponent(erddap.url);
+    expect(url).toContain("&latitude>=44&latitude<=45");
+    expect(url).toContain("&longitude>=-65&longitude<=-62");
+  });
+
+  it("cuts ERDDAP links to a traced polygon's bounding box, flagged as inexact", () => {
+    const [erddap] = buildDownloadLinks([erddapRow], "csv", {
+      polygon: traced,
     });
     expect(erddap.unapplied).toEqual(["polygon"]);
+    expect(decodeURIComponent(erddap.url)).toContain(
+      "&latitude>=44&latitude<=45&longitude>=-65&longitude<=-62",
+    );
+  });
+
+  it("clamps a box past the antimeridian to ERDDAP's ±180 longitudes", () => {
+    const [erddap] = buildDownloadLinks([erddapRow], "csv", {
+      polygon: [
+        [-190, 10],
+        [190, 10],
+        [190, 20],
+        [-190, 20],
+        [-190, 10],
+      ],
+    });
+    expect(decodeURIComponent(erddap.url)).toContain(
+      "&longitude>=-180&longitude<=180",
+    );
   });
 
   it("skips grids, which have no constraint-based subsetting", () => {

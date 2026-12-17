@@ -136,7 +136,7 @@ def written_csv_folder(tmp_path_factory, harvest_result):
             "cde_harvester.__main__.harvest_erddap"
         ) as mock_harvest_task,
         patch.object(
-            get_ckan_records, "submit", _submit_without_flow(get_ckan_records)
+            get_ckan_records, "submit", _submit_without_flow(get_ckan_records, as_future=True)
         ),
         patch.object(
             merge_and_write_csvs,

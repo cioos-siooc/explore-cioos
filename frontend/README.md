@@ -93,10 +93,11 @@ the viewport, counts a different number of nodes. Recording on a host and
 enforcing in CI does not work; these run where the numbers were taken.
 
 **CI note**: `test:visual` runs in the root `Integration Tests` workflow
-(`.github/workflows/build_and_test.yml`, the one deploy actually gates on) and
-only off a published GitHub Release — not on every push or PR. Pixel
-baselines go stale the moment the UI they cover is being reworked, so gating
-on every commit just means re-recording them mid-review. `Frontend Tests`
+(`.github/workflows/build_and_test.yml`) only for `main` and PRs to it — not on
+development branches. Pixel baselines go stale the moment the UI they cover is
+being reworked, so gating there just means re-recording them mid-review.
+Staging deploys only when Integration Tests, Web API Tests and `Frontend Tests`
+pass on the pushed commit. `Frontend Tests`
 (`.github/workflows/test-frontend.yaml`) still runs the behavioural and a11y
 suites on every push/PR; `npm run test:visual` remains available locally any
 time you want the pixel check before it runs in CI.

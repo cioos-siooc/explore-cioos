@@ -181,14 +181,8 @@ router.get(
     const y = Number(req.params.y);
 
     const key = `${z}/${x}/${y}`;
-    const cached = await tileCache.get(key);
-    if (cached) {
-      return sendTile(res, cached, "image/png", BROWSER_MAX_AGE_S);
-    }
-
     try {
-      const body = await renderTile(z, x, y);
-      tileCache.set(key, body);
+      const body = await tileCache.getOrLoad(key, () => renderTile(z, x, y));
       return sendTile(res, body, "image/png", BROWSER_MAX_AGE_S);
     } catch (e) {
       // A 403 here means CHS changed the allowlist or the gateway rules.

@@ -285,9 +285,15 @@ export default function DownloadDetails({
         query,
         byTime: filterDownloadByTime,
         byDepth: filterDownloadByDepth,
-        byPolygon: polygonFiltered,
+        byPolygon: polygonFiltered ? polygon : undefined,
       }),
-    [query, filterDownloadByTime, filterDownloadByDepth, polygonFiltered],
+    [
+      query,
+      filterDownloadByTime,
+      filterDownloadByDepth,
+      polygonFiltered,
+      polygon,
+    ],
   );
   const linkByPk = useMemo(
     () =>
@@ -425,11 +431,7 @@ export default function DownloadDetails({
           </p>
         )}
         {children}
-        <DownloadLinks
-          count={linkableDatasets.length}
-          links={links}
-          polygonFiltered={polygonFiltered}
-        />
+        <DownloadLinks count={linkableDatasets.length} links={links} />
       </div>
     </div>
   );

@@ -17,40 +17,45 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-
-  /* Only the panel itself takes pointer events, so the map stays clickable. */
-  pointer-events: none;
 }
 
 .activityStatus {
-  pointer-events: auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 10px;
+  width: max-content;
   max-width: min(280px, calc(100vw - 24px));
   padding: 10px 12px;
   border: 1px solid var(--cioos-hairline);
   border-radius: var(--cioos-radius, 8px);
 
   /* Translucent: it sits over the map's centre of attention. */
-  background-color: rgb(255 255 255 / 78%);
+  background-color: rgb(255 255 255 / 96%);
   box-shadow: var(--cioos-shadow-float);
   font-size: var(--cioos-font-size-sm);
-  color: var(--cioos-ink-60);
+  color: var(--cioos-ink-80);
 }
 
 .activityStatusHeading {
+  grid-column: 2;
   margin: 0;
   font-size: var(--cioos-font-size-2xs);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--cioos-ink-40);
+  color: var(--cioos-primary-800);
 }
 
 .activityStatus .cioosSpinner {
-  color: var(--cioos-primary);
+  grid-column: 1;
+  grid-row: 1 / 3;
+  align-self: center;
+  color: var(--cioos-primary-800);
+}
+
+.activityStatus .activityList {
+  text-align: start;
+  gap: 2px;
 }
 
 /* Phones: the centre of a narrow map is all of it, so it moves to the corner,
@@ -77,16 +82,12 @@
   .activityStatus {
     max-width: min(180px, calc(100vw - 16px));
     padding: 5px 8px;
-    gap: 3px;
+    gap: 2px 6px;
     font-size: var(--cioos-font-size-2xs);
   }
 
   .activityStatusHeading {
     font-size: var(--cioos-font-size-3xs);
-  }
-
-  .activityStatus .activityList {
-    gap: 2px;
   }
 
   /* A modal is full-screen here: the map's work is out of sight, and a dialog

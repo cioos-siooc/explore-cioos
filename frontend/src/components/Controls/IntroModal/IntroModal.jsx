@@ -13,6 +13,7 @@ import {
 } from "react-bootstrap-icons";
 import { Trans, useTranslation } from "react-i18next";
 
+import { RELEASE, releaseNotesUrl } from "../../../release.js";
 import CioosLogo from "../../ui/CioosLogo.jsx";
 import Modal from "../../ui/Modal.jsx";
 import FeedbackButton from "../FeedbackButton/FeedbackButton.jsx";
@@ -359,6 +360,17 @@ export default function IntroModal({ showModal, setShowModal, notices = [] }) {
             >
               {t("privacyLinkText")}
             </button>
+          </p>
+          <p className="introSources">
+            {RELEASE && <>{t("introVersion", { version: RELEASE })} · </>}
+            <a
+              className="introLink"
+              href={releaseNotesUrl(RELEASE)}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {t("introReleaseNotes")}
+            </a>
           </p>
         </footer>
       </Modal.Body>

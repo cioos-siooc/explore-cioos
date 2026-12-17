@@ -21,11 +21,11 @@ import { server } from "../../config";
 import reportError from "../../state/reportError.js";
 import fetchJson from "../../state/fetchJson.js";
 import {
+  AREA_CAMERA,
   boundsFromGeoJson,
   generateColorStops,
   getCurrentRangeLevel,
   mapCoverPadding,
-  viewportCountRange,
   rangesEqual,
   revealOffset,
   zoomToDatasetCamera,
@@ -59,11 +59,8 @@ import {
   filterTimeWindow,
   tracksTimeWindow,
 } from "./tileQuery.js";
-import {
-  featureHasDataset,
-  idsOutsideDataset,
-  loadTurfUnion,
-} from "./hitTest.js";
+import { idsOutsideDataset, loadTurfUnion } from "./hitTest.js";
+import { onSettledMove, panRange, viewportRanges } from "./viewport.js";
 import { toRampStops } from "./hexRamp.js";
 import { focusedPointFeatures } from "./focusedPoints.js";
 import { selectedTrackFeatures } from "./selectedTrack.js";
@@ -98,22 +95,11 @@ import {
 // maplibre 6 can't find its worker from inside a bundle.
 setWorkerUrl(maplibreWorkerUrl);
 
-// A debounce, not a throttle: one measurement at the end of a gesture, so a
-// hesitant pan doesn't renumber the legend halfway through.
-const VIEWPORT_RAMP_DEBOUNCE_MS = 400;
 const MAP_VIEW_DEBOUNCE_MS = 250;
 
 // direct_select fires draw.update on every drag tick, and setPolygon feeds
 // the /pointQuery fetch.
 const DRAW_UPDATE_DEBOUNCE_MS = 300;
-// Zoomed in, one or two cells are often all there is; falling back to the
-// catalogue-wide domain painted them pale. generateColorStops gives a
-// one-value range a mid shade.
-const MIN_VIEWPORT_HEXES = 1;
-// How far the visible maximum may drift from the painted one before a pan
-// re-shades. Counts snap to nice steps (quantizeCountRange), so within 2x the
-// re-shade would mostly just flicker.
-const PAN_RESCALE_FACTOR = 2;
 // The round trip is exact to float noise for a point really on the surface,
 // off by tens of pixels for one that isn't (see viewportQueryIsReliable).
 const SURFACE_ROUND_TRIP_TOLERANCE_PX = 1;
@@ -522,39 +508,18 @@ export default function CreateMap({
     });
   }
 
-  // Read from rendered features, so a viewport-scaled ramp costs no request.
-  // A pass that gives up keeps the last good threshold: blanking it un-faded
-  // the map on every unmeasurable moment.
-  function measureVisibleHexRange(focusPk, layerIds = HEX_LAYER_IDS) {
-    const layers = layerIds.filter((id) => map.current.getLayer(id));
-    if (!layers.length) return undefined;
-    // Only with the whole globe in view, where the catalogue-wide tier is the
-    // honest domain anyway.
-    if (!viewportQueryIsReliable()) return undefined;
-    // Hidden layers and layers outside their zoom range return nothing.
-    const features = map.current.queryRenderedFeatures({ layers });
-    if (features.length < MIN_VIEWPORT_HEXES) return undefined;
-    const counts = [];
-    // A plain loop: chained filter/map arrays would be the expensive part over
-    // every rendered hex. Duplicates across tile boundaries barely move a
-    // percentile.
-    for (const feature of features) {
-      // Greyed cells carry none of the ramp's colours, so they don't set its
-      // domain.
-      if (focusPk !== undefined && !featureHasDataset(feature, focusPk))
-        continue;
-      const count = Number(feature.properties?.count);
-      if (Number.isFinite(count) && count > 0) counts.push(count);
-    }
-    return viewportCountRange(counts);
+  function measureViewport() {
+    if (!viewportQueryIsReliable()) return {};
+    const layers = [...HEX_LAYER_IDS, ...POINT_LAYER_IDS].filter((id) =>
+      map.current.getLayer(id),
+    );
+    if (!layers.length) return {};
+    return viewportRanges(
+      map.current.queryRenderedFeatures({ layers }),
+      rampFocusPk.current,
+    );
   }
 
-  // Re-measure when the counts change meaning (rampQueryEpoch), the ramp is
-  // scaled to another dataset (rampFocusPk), or the integer zoom changes. A pan
-  // isn't part of the key: re-shading on every settle flickered. It re-shades
-  // only when the view's maximum leaves the painted one by PAN_RESCALE_FACTOR
-  // (rescaleIfPannedOut). Integer zoom, not the hex tier: z0 and z4 share a
-  // grid but show wildly different extents.
   function rampKey() {
     return [
       rampQueryEpoch.current,
@@ -563,76 +528,36 @@ export default function CreateMap({
     ].join("|");
   }
 
-  function applyViewportHexRange(range) {
-    if (rangesEqual(viewportHexRange.current, range)) return;
-    viewportHexRange.current = range;
-    setColorStops();
-    latest.current.onViewportHexRange(range);
-  }
-
-  // Marker size follows the view like the hex shades: the catalogue's point
-  // range is set by single-day casts, so every long-running mooring in view
-  // drew at full size.
-  function applyViewportPointRange(range) {
-    if (rangesEqual(viewportPointRange.current, range)) return;
-    viewportPointRange.current = range;
-    setColorStops();
-    latest.current.onViewportPointRange(range);
-  }
-
-  function rescalePointsIfPannedOut() {
-    const painted = viewportPointRange.current;
-    const range = measureVisibleHexRange(rampFocusPk.current, POINT_LAYER_IDS);
-    if (!range) return;
-    const ratio = painted ? range[1] / painted[1] : Infinity;
-    if (ratio > PAN_RESCALE_FACTOR || ratio < 1 / PAN_RESCALE_FACTOR) {
-      applyViewportPointRange(range);
-    }
-  }
-
-  // Once per settled pan. An absent measurement (nothing on screen) keeps the
-  // painted ramp: the global tier would re-shade empty water for nothing.
-  function rescaleIfPannedOut() {
+  function refreshViewportHexRange() {
+    if (!map.current || map.current.isMoving()) return;
+    const key = rampKey();
+    const pan = rampMeasuredFor.current === key;
+    if (pan && !panSettlePending.current) return;
+    // Parent tiles stand in during zoom. Measuring them would repaint the
+    // whole layer just before the replacement tiles arrive.
     if (!hexSourcesLoaded()) return;
     panSettlePending.current = false;
-    rescalePointsIfPannedOut();
-    const painted = viewportHexRange.current;
-    if (!painted) return;
-    const range = measureVisibleHexRange(rampFocusPk.current);
-    if (!range) return;
-    const ratio = range[1] / painted[1];
-    if (ratio > PAN_RESCALE_FACTOR || ratio < 1 / PAN_RESCALE_FACTOR) {
-      applyViewportHexRange(range);
+    const measured = measureViewport();
+    const hex = pan
+      ? panRange(viewportHexRange.current, measured.hex)
+      : measured.hex;
+    const point = pan
+      ? panRange(viewportPointRange.current, measured.point)
+      : measured.point;
+    const hexChanged = !rangesEqual(viewportHexRange.current, hex);
+    const pointChanged = !rangesEqual(viewportPointRange.current, point);
+    if (hexChanged || pointChanged) {
+      viewportHexRange.current = hex;
+      viewportPointRange.current = point;
+      setColorStops();
+      if (hexChanged) latest.current.onViewportHexRange(hex);
+      if (pointChanged) latest.current.onViewportPointRange(point);
     }
-  }
-
-  // Cheap to call spuriously: the key test stops the loop, since repainting a
-  // data-driven property re-renders the map, which calls this.
-  function refreshViewportHexRange() {
-    if (!map.current) return;
-    const key = rampKey();
-    if (rampMeasuredFor.current === key) {
-      if (panSettlePending.current) rescaleIfPannedOut();
-      return;
-    }
-    // Tiles still in flight: hold what's painted and measure at the next idle.
-    // Mid-load the rendered hexes include the previous zoom's stand-in tiles,
-    // and each re-colouring relayouts every loaded tile (see IS_DIMMED), which
-    // slowed the very tiles being waited on.
-    if (!hexSourcesLoaded()) return;
-    const range = measureVisibleHexRange(rampFocusPk.current);
-    applyViewportPointRange(
-      measureVisibleHexRange(rampFocusPk.current, POINT_LAYER_IDS),
-    );
-    // Pinned, holding colours through a drag.
-    if (range !== undefined) rampMeasuredFor.current = key;
-    // Loaded and empty IS an answer, so the global tier takes over. Not pinned:
-    // panning into data at this zoom should find it at the next idle.
-
-    applyViewportHexRange(range);
-    // Even with nothing repainted, this settles the ramp the first reveal waits
-    // for.
-    revealDataIfRamped(range);
+    rampMeasuredFor.current =
+      hex !== undefined || (point !== undefined && latest.current.rangeLevels)
+        ? key
+        : undefined;
+    revealDataIfRamped(hex);
   }
 
   // Invalidated, not dropped: the painted ramp stays until a fresh measurement
@@ -722,7 +647,6 @@ export default function CreateMap({
     );
   }
 
-  const wmsMoveHandler = useRef(null);
   // Bumped on every overlay change so stale in-flight GetMap loads are dropped.
   const wmsRenderToken = useRef(0);
   // Read by map event handlers and the layer filters.
@@ -989,20 +913,28 @@ export default function CreateMap({
       return;
     }
     renderWmsImage(activeWmsOverlay);
-    const rerender = debounce(() => renderWmsImage(activeWmsOverlay), 300);
-    wmsMoveHandler.current = rerender;
-    map.current.on("moveend", rerender);
+    map.current.on("movestart", invalidateWmsImage);
+    const stopUpdating = onSettledMove(
+      map.current,
+      () => renderWmsImage(activeWmsOverlay),
+      300,
+    );
     setDataLayersVisibility(false);
     // Once per dataset: the user may have moved off it on purpose.
     if (revealedWmsPk.current !== activeWmsOverlay.pk) {
       revealedWmsPk.current = activeWmsOverlay.pk;
       revealBounds(boundsFromGeoJson(activeWmsOverlay.bbox), { frame: true });
     }
-    return () => removeWmsOverlay();
+    return () => {
+      map.current.off("movestart", invalidateWmsImage);
+      stopUpdating();
+      removeWmsOverlay();
+    };
   });
   useEffect(() => showWmsOverlay(), [activeWmsOverlay, polygon]);
 
   useEffect(() => {
+    invalidateHexRamp();
     applySelectionFilter();
   }, [polygon]);
 
@@ -1253,10 +1185,18 @@ export default function CreateMap({
     // Not the constructor's `bounds`: the padding that keeps the box clear of
     // the sidebar needs the canvas.
     if (initialView.lat === undefined) {
-      map.current.fitBounds(defaultMapBounds, {
-        padding: mapCoverPadding(map.current),
-        animate: false,
-      });
+      if (polygon) {
+        map.current.fitBounds(boundsFromGeoJson({ coordinates: polygon }), {
+          ...zoomToDatasetCamera(map.current),
+          ...AREA_CAMERA,
+          animate: false,
+        });
+      } else {
+        map.current.fitBounds(defaultMapBounds, {
+          padding: mapCoverPadding(map.current),
+          animate: false,
+        });
+      }
     }
     onMapReady(map.current);
 
@@ -1316,21 +1256,19 @@ export default function CreateMap({
       map.current.loaded = () => true;
       map.current.addControl(draw, "bottom-right");
       delete map.current.loaded;
+      // Restore the shape with the draw control. The map can be interactive
+      // well before the last basemap tile lets "load" fire.
+      const ring = latest.current.polygon;
+      if (ring) {
+        draw.add({
+          type: "Feature",
+          geometry: { type: "Polygon", coordinates: [ring] },
+        });
+      }
       if (mode !== "simple_select") draw.changeMode(mode);
     });
 
-    map.current.once("load", () => {
-      loadTurfUnion();
-      // Puts a share link's spatial selection back into the draw control so it
-      // is drawn, editable (click it), and survives the next filter change
-      // (which re-derives the selection from the control).
-      if (polygon) {
-        drawPolygon.current.add({
-          type: "Feature",
-          geometry: { type: "Polygon", coordinates: [polygon] },
-        });
-      }
-    });
+    map.current.once("load", loadTurfUnion);
 
     installHover(map.current, {
       popup,
@@ -1405,9 +1343,18 @@ export default function CreateMap({
       setLoading(false);
     });
 
-    // The stops depend on the zoom band; stale point-level stops would clamp
-    // every hex into a single green.
-    map.current.on("zoomend", () => setColorStops());
+    // Within a tier, only the settled viewport measurement changes the scale.
+    let previousZoom = map.current.getZoom();
+    map.current.on("zoomend", () => {
+      const zoom = map.current.getZoom();
+      if (
+        getCurrentRangeLevel(defaultRangeLevels, previousZoom) !==
+        getCurrentRangeLevel(defaultRangeLevels, zoom)
+      ) {
+        setColorStops();
+      }
+      previousZoom = zoom;
+    });
     // toArray() is [[west,south],[east,north]], the shape boundsIntersect
     // wants.
     const pushMapView = () => {
@@ -1421,7 +1368,11 @@ export default function CreateMap({
     };
     // A wheel zoom ends in a moveend at every pause; re-rendering the app and
     // rewriting the URL on each one stuttered the next notch.
-    map.current.on("moveend", debounce(pushMapView, MAP_VIEW_DEBOUNCE_MS));
+    const stopPublishing = onSettledMove(
+      map.current,
+      pushMapView,
+      MAP_VIEW_DEBOUNCE_MS,
+    );
     // moveend doesn't fire until the first interaction, so seed at the reveal:
     // 'idle' waits on every tile, leaving the in-view count empty for as long
     // as the slowest source took.
@@ -1443,6 +1394,7 @@ export default function CreateMap({
     // (see the drawRequest effect), but the control must be added for them to
     // exist.
     map.current.addControl(drawPolygon.current, "bottom-right");
+    return stopPublishing;
   });
   useEffect(() => createMap(), []);
 
@@ -1450,13 +1402,13 @@ export default function CreateMap({
   // and the half-zoom basemap swap makes all the fetches land at once.
   const setWmsPending = useMapDataLoading(map, setDataLoading);
 
-  function removeWmsOverlay() {
+  function invalidateWmsImage() {
     wmsRenderToken.current += 1;
     setWmsPending(false);
-    if (wmsMoveHandler.current) {
-      map.current.off("moveend", wmsMoveHandler.current);
-      wmsMoveHandler.current = null;
-    }
+  }
+
+  function removeWmsOverlay() {
+    invalidateWmsImage();
     if (map.current.getLayer("wms-overlay")) {
       map.current.removeLayer("wms-overlay");
     }
@@ -1584,35 +1536,31 @@ export default function CreateMap({
   });
   useEffect(() => watchFirstPaint(), []);
 
-  // Registered once so the debounce survives re-renders. 'idle' measures
-  // undebounced: waiting after it put the re-colouring visibly after the map
-  // stopped. The repaint -> 'idle' loop is cut by the ramp key. 'moveend' and
-  // 'sourcedata' keep the debounce, for maps that never fully settle.
+  // A source can finish before its tiles are drawn. Wait for that frame,
+  // without waiting for unrelated imagery or tracks to go idle.
   const watchViewportRamp = useEffectEvent(() => {
-    if (!map.current) return;
-    const measure = debounce(
-      refreshViewportHexRange,
-      VIEWPORT_RAMP_DEBOUNCE_MS,
-    );
-    const measureNow = () => {
-      measure.cancel();
-      refreshViewportHexRange();
+    const instance = map.current;
+    if (!instance) return;
+    const schedule = () => {
+      if (instance.isMoving()) return;
+      instance.once("render", refreshViewportHexRange);
     };
-    const onDataSourceLoaded = (e) => {
-      if (e.isSourceLoaded && HEX_SOURCE_IDS.includes(e.sourceId)) measure();
+    const onData = (event) => {
+      if (event.isSourceLoaded && HEX_SOURCE_IDS.includes(event.sourceId))
+        schedule();
     };
     const onMoveEnd = () => {
       panSettlePending.current = true;
-      measure();
+      schedule();
     };
-    map.current.on("moveend", onMoveEnd);
-    map.current.on("sourcedata", onDataSourceLoaded);
-    map.current.on("idle", measureNow);
+    instance.on("moveend", onMoveEnd);
+    instance.on("sourcedata", onData);
+    instance.on("idle", refreshViewportHexRange);
     return () => {
-      measure.cancel();
-      map.current.off("moveend", onMoveEnd);
-      map.current.off("sourcedata", onDataSourceLoaded);
-      map.current.off("idle", measureNow);
+      instance.off("render", refreshViewportHexRange);
+      instance.off("moveend", onMoveEnd);
+      instance.off("sourcedata", onData);
+      instance.off("idle", refreshViewportHexRange);
     };
   });
   useEffect(() => watchViewportRamp(), []);

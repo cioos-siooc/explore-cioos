@@ -4,6 +4,8 @@ lifetime the email and the Download modal state."""
 import os
 import time
 
+import pytest
+
 from download_scheduler import download_scheduler as ds
 
 
@@ -44,7 +46,8 @@ def test_a_filesystem_error_is_reported_not_raised(tmp_path, monkeypatch):
     assert captured == [1]
 
 
-def test_email_states_the_link_lifetime_in_both_languages(monkeypatch):
+@pytest.mark.parametrize("language,phrase", [("en", "for {} days"), ("fr", "pendant {} jours")])
+def test_email_states_the_link_lifetime(monkeypatch, language, phrase):
     sent = []
     monkeypatch.setattr(ds, "send_email", lambda *args: sent.append(args))
     monkeypatch.setenv("DOWNLOAD_WAF_URL", "https://cde.example.ca/downloads")
@@ -59,11 +62,11 @@ def test_email_states_the_link_lifetime_in_both_languages(monkeypatch):
         ]
     }
 
-    ds.email_user("a@b.ca", "completed", "z.zip", report, "en")
+    ds.email_user("a@b.ca", "completed", "z.zip", report, language)
 
-    body = sent[0][1]
-    assert f"for {ds.DOWNLOAD_RETENTION_DAYS} days" in body
-    assert f"pendant {ds.DOWNLOAD_RETENTION_DAYS} jours" in body
+    _, body, _, html = sent[0]
+    assert phrase.format(ds.DOWNLOAD_RETENTION_DAYS) in body
+    assert phrase.format(ds.DOWNLOAD_RETENTION_DAYS) in html
 
 
 def test_abandoned_job_folders_are_deleted(tmp_path, monkeypatch):

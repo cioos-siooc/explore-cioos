@@ -2,6 +2,8 @@
 // deliberately variable-less, returning every variable: a user following a
 // link to the source wants the source.
 
+import { polygonBounds, polygonIsRectangle } from "./utilities.jsx";
+
 // The ERDDAP file type behind each package format (FORMATS in
 // downloader/cioos_downloader/download_erddap.py). The downloader parses only
 // the clippable ones, so only they can be cut to a polygon; the rest are
@@ -44,14 +46,14 @@ export const ERDDAP_FORMATS = {
 };
 
 // The `by*` flags are the same checkboxes that filter the queued zip, so the
-// two delivery routes can never disagree.
+// two delivery routes can never disagree. `byPolygon` is the ring, if any.
 export function downloadConstraints({ query, byTime, byDepth, byPolygon }) {
   return {
     startDate: byTime ? query?.startDate : undefined,
     endDate: byTime ? query?.endDate : undefined,
     startDepth: byDepth ? query?.startDepth : undefined,
     endDepth: byDepth ? query?.endDepth : undefined,
-    polygon: Boolean(byPolygon),
+    polygon: byPolygon?.length ? byPolygon : undefined,
   };
 }
 
@@ -83,6 +85,16 @@ export function erddapDownloadUrl(row, fileType, constraints = {}) {
     if (constraints.endDepth != null) {
       parts.push(constrain("depth", "<", constraints.endDepth));
     }
+  }
+  // Clamped like the downloader's query_box: ERDDAP longitudes are ±180.
+  if (constraints.polygon) {
+    const { west, south, east, north } = polygonBounds(constraints.polygon);
+    parts.push(
+      constrain("latitude", ">", south),
+      constrain("latitude", "<", north),
+      constrain("longitude", ">", Math.max(west, -180)),
+      constrain("longitude", "<", Math.min(east, 180)),
+    );
   }
   return `${server}/tabledap/${row.dataset_id}.${fileType}?${parts
     .map((part) => `&${part}`)
@@ -156,7 +168,8 @@ export function buildDownloadLinks(rows, packageFormat, constraints = {}) {
       const format = ERDDAP_FORMATS[packageFormat];
       const url = format && erddapDownloadUrl(row, format, constraints);
       if (!url) return null;
-      // A polygon can only reach ERDDAP as its bounding box.
+      // A polygon can only reach ERDDAP as its bounding box, which is exact
+      // only for a drawn rectangle.
       return {
         ...link,
         source: "erddap",
@@ -164,7 +177,9 @@ export function buildDownloadLinks(rows, packageFormat, constraints = {}) {
         url,
         unapplied: [
           byDepth && !row.has_depth && "depth",
-          constraints.polygon && "polygon",
+          constraints.polygon &&
+            !polygonIsRectangle(constraints.polygon) &&
+            "polygon",
         ].filter(Boolean),
       };
     })

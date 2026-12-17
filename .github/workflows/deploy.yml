@@ -6,8 +6,9 @@ name: Deploy
 #                                        staging deployment succeeded
 # Staging runs on the Juno host cioos-co-dev-explore (served at
 # beta.explore.cioos.ca for now) and always keeps its volumes: reset the
-# database by hand (README → Deployment). Each deploy waits for the
-# Integration Tests of its push or release (both include visual regression).
+# database by hand (README → Deployment). Staging deploys only once every test
+# workflow below passes on the pushed commit; production needs a successful
+# staging deployment, so it inherits that gate without re-running the tests.
 on:
   push:
     branches: [main]
@@ -21,15 +22,29 @@ on:
         type: string
 
 permissions:
-  actions: read
   contents: read
   deployments: read
 
 jobs:
+  integration:
+    name: Integration Tests
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/build_and_test.yml
+
+  web-api:
+    name: Web API Tests
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/test-unit-tests.yaml
+
+  frontend:
+    name: Frontend Tests
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/test-frontend.yaml
+
   release:
     name: Verify release
     if: ${{ !github.event.release.prerelease }}
-    timeout-minutes: 90
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.release.outputs.sha }}
@@ -47,17 +62,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
-          PUBLISHED_AT: ${{ github.event.release.published_at }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             # Named by commit: SENTRY_RELEASE and the User-Agent carry it.
-            target=staging sha=$GITHUB_SHA TAG=main-${GITHUB_SHA::7} tests_event=push
+            target=staging sha=$GITHUB_SHA TAG=main-${GITHUB_SHA::7}
           else
             [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Tag $TAG is not vX.Y.Z" >&2; exit 1; }
             target=production
             git show-ref --verify --quiet "refs/tags/$TAG"
             sha=$(git rev-parse "$TAG^{commit}")
-            tests_event=release
             release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
             test "$(jq -r '.draft' <<< "$release")" = false
             test "$(jq -r '.prerelease' <<< "$release")" = false
@@ -72,22 +85,6 @@ jobs:
             done
             test "$staged" = true || { echo "$sha has no successful staging deployment" >&2; exit 1; }
           fi
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            # A redeploy doesn't re-run the tests, but the SHA must have passed them.
-            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build_and_test.yml/runs?event=release&head_sha=$sha&status=success&per_page=1" --jq '.total_count')
-            test "$passed" -gt 0 || { echo "$sha has no successful release Integration Tests run" >&2; exit 1; }
-          else
-            for _ in $(seq 1 70); do
-              conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build_and_test.yml/runs?event=$tests_event&head_sha=$sha&per_page=100" \
-                | jq -r --arg published "$PUBLISHED_AT" '.workflow_runs | map(select(.created_at >= $published)) | sort_by(.created_at) | last | .conclusion // "pending"')
-              case "$conclusion" in
-                success) break ;;
-                pending) sleep 60 ;;
-                *) echo "Integration Tests ($tests_event): $conclusion" >&2; exit 1 ;;
-              esac
-            done
-            test "$conclusion" = success
-          fi
           {
             printf 'sha=%s\n' "$sha"
             printf 'tag=%s\n' "$TAG"
@@ -96,7 +93,7 @@ jobs:
 
   staging:
     name: Deploy staging
-    needs: release
+    needs: [integration, web-api, frontend, release]
     if: needs.release.outputs.target == 'staging'
     timeout-minutes: 15
     runs-on: ubuntu-latest

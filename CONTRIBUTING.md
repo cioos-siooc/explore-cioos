@@ -43,8 +43,8 @@ the four `uv.lock` files. The JS hooks run from the root `node_modules`, so
 uvx pre-commit install
 ```
 
-Then run what CI runs. **Integration Tests** is the deploy gate, so anything
-failing here blocks a release:
+Then run what CI runs. Integration Tests, Web API Tests and Frontend Tests all
+gate the deploy, so anything failing here blocks a release:
 
 ```sh
 uvx ruff check .                    # config: [tool.ruff] in ./pyproject.toml
