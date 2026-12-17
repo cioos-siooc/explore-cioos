@@ -158,7 +158,6 @@
   "stableCarbonIsotopes": [],
   "phytoplanktonBiomassAndDiversity": [
     "chlorophyll_concentration_in_sea_water",
-    "concentration_of_chlorophyll",
     "concentration_of_chlorophyll_in_sea_water",
     "mass_concentration_of_chlorophyll_in_sea_water",
     "mass_concentration_of_chlorophyll_a_in_sea_water",
@@ -198,7 +197,6 @@
     "surface_downwelling_shortwave_flux_in_air",
     "downwelling_photosynthetic_photon_spherical_irradiance_in_sea_water",
     "chlorophyll_concentration_in_sea_water",
-    "concentration_of_chlorophyll",
     "concentration_of_chlorophyll_in_sea_water",
     "mass_concentration_of_chlorophyll_in_sea_water",
     "mass_concentration_of_chlorophyll_a_in_sea_water",
