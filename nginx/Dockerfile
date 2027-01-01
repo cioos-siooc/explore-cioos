@@ -1,4 +1,4 @@
-FROM nginx:1.31.9
+FROM nginx:1.31.11
 
 # --no-install-recommends keeps cron's default MTA (exim4 and its tree) out,
 # so cron must be named explicitly for start.sh. curl is only for
